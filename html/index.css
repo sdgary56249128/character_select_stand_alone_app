@@ -19,9 +19,13 @@ html, body {
 #top-header{
     display: grid; 
     grid-template-columns: minmax(0, calc(25% + 32px)) minmax(0, calc(50% - 32px)) minmax(0, 25%);
-
+    align-items: center;
     flex: 0 0 auto;
     width: 100%;
+    height: 32px;
+    margin-top: 4px;
+    min-height: 32px;
+    max-height: 32px;
     box-sizing: border-box;
 }
 
@@ -43,14 +47,14 @@ html, body {
     align-items: center;
 }
 
-.settings-save, .settings-delete,.model-select,
+.settings-save, .settings-delete, .settings-select, .model-select, .model-refresh, .model-type,
 .global-refresh, .global-settings-right-to-left, .global-settings-language, .global-settings-themes,
 .global-settings-ui-layout {
-    margin-top: 8px;
-    margin-bottom: 8px;
+    margin-top: 0;
+    margin-bottom: 0;
     margin-left: 12px;
     margin-right: 12px;
-    align-items: self-end;
+    align-items: center;
 }
 
 #full-body {
@@ -91,8 +95,8 @@ html, body {
     align-self: stretch;
     min-width: 0;
     min-height: 0;
-    /* Local change: matches the smaller preview box (GALLERY_MAIN_HEIGHT in uiLayout.js, was 872px) */
-    max-height: calc(436px + 42px + 42px);
+    /* Local change: matches the smaller preview box (GALLERY_MAIN_HEIGHT in uiLayout.js, was 872px); 2.13 dropped one 42px row */
+    max-height: calc(436px + 42px);
     overflow-x: hidden;
     overflow-y: auto;
     margin-left: 10px;
@@ -106,6 +110,24 @@ html, body {
     top: 0;
     z-index: 6;
     background: inherit;
+}
+
+#full-width > .layout-character-host.is-slot-collapsed {
+    position: static;
+    height: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: auto;
+}
+
+.layout-character-host.is-slot-collapsed .dropdown-character,
+.layout-character-host.is-slot-collapsed .dropdown-character-regional {
+    display: none;
 }
 
 #full-width:empty {
@@ -179,6 +201,12 @@ body.layout-is-resizing-full * {
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
+}
+
+/* Match split columns: #left/#right margin-top (6px) + panel margin-top (6px). */
+#full-width > .gallery-main-container:first-child,
+#full-width > .layout-character-host.is-slot-collapsed + .gallery-main-container {
+    margin-top: 12px;
 }
 
 .layout-tab-host,
@@ -332,7 +360,7 @@ body.layout-is-resizing-full * {
 
 [data-layout-id].layout-tab-hide-header-span .generate-hires-fix,
 [data-layout-id].layout-tab-hide-header-span .generate-refiner,
-[data-layout-id].layout-tab-hide-header-span .regional-condition-trigger-dummy,
+[data-layout-id].layout-tab-hide-header-span .regional-condition-trigger,
 [data-layout-id].layout-tab-hide-header-span .generate-controlnet,
 [data-layout-id].layout-tab-hide-header-span .generate-adetailer,
 [data-layout-id].layout-tab-hide-header-span .bounding-enable,
@@ -351,51 +379,6 @@ body.layout-is-resizing-full * {
     cursor: pointer;
     appearance: none;
     background-repeat: no-repeat;
-}
-
-.layout-tab-view-toggle {
-    flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
-    margin: 0 0 0 4px;
-    padding: 0;
-    border-radius: 4px;
-    box-sizing: border-box;
-    cursor: pointer;
-    appearance: none;
-}
-
-.layout-tab-view-toggle img {
-    display: block;
-    width: 12px;
-    height: 12px;
-    margin: 1px auto 0;
-    pointer-events: none;
-}
-
-.layout-tab-host.layout-tab-multi > .layout-tab-view-dock {
-    margin: 2px 4px 6px;
-    padding: 0;
-    box-sizing: border-box;
-    overflow: visible;
-    background: transparent;
-    border: none;
-}
-
-.layout-tab-view-dock[hidden] {
-    display: none;
-}
-
-.layout-tab-view-dock .dropdown-view {
-    margin-top: 0;
-    padding: 0;
-    border-radius: 0;
-    background: transparent;
-    box-sizing: border-box;
-}
-
-.layout-tab-host.layout-tab-folded > .layout-tab-view-dock {
-    display: none;
 }
 
 [data-layout-id].layout-tab-hide-header-span [class$="-header-span"],
@@ -430,10 +413,31 @@ body.layout-is-resizing-full * {
     margin-top: 6px;
 }
 
-#generate-settings-static-left, #generate-settings-static-right {
-    min-height: 112px;
-    height: auto;
+#generate-settings-static-left,
+#generate-settings-static-right {
+    /* Keep left/right header panels the same outer height. */
+    box-sizing: border-box;
+    min-height: 140px;
+    height: 140px;
     margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+#generate-settings-static-left .generate-settings-slider {
+    margin-bottom: 0;
+}
+
+#generate-settings-static-left .generate-settings-size-row {
+    flex: 0 0 68px;
+    min-height: 68px;
+}
+
+#generate-settings-static-left .generate-settings-check-row {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-items: center;
 }
 
 [data-layout-empty-drag] {
@@ -452,17 +456,18 @@ body.layout-is-resizing-full * {
     cursor: grab;
 }
 
-#generate-settings-static-right {
-    display: flex;
-    flex-direction: column;
-}
-
 #generate-settings-static-right #generate-buttons-container {
+    flex: 0 0 68px;
     height: 68px;
     padding: 8px 10px;
     box-sizing: border-box;
     gap: 8px;
     justify-content: flex-start;
+}
+
+#generate-settings-static-right #generate-settings-static {
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 #generate-buttons-1 {

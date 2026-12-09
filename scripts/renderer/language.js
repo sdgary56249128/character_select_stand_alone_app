@@ -4,6 +4,7 @@ import { SAMPLER_COMFYUI, SAMPLER_WEBUI, SCHEDULER_COMFYUI, SCHEDULER_WEBUI } fr
 import { updateUiLayoutLanguage } from './uiLayout.js';
 import { GRID_SIZE_DEFAULT } from './customGallery.js';
 import { refreshFavoriteHotkeyButtons } from './components/myCollapsed.js';
+import { characterDropdownWeights } from './prompt/viewTags.js';
 
 const CAT = '[Language]'
 
@@ -47,6 +48,7 @@ function checkElement(input, targetArray) {
   return inputArray.some(element => targetArray.includes(element));
 }
 
+// eslint-disable-next-line sonarjs/cognitive-complexity
 export function updateLanguage(skipLoRA = false, skipRightClick = false) {
     if(!safeCheck)
         return;    
@@ -105,16 +107,15 @@ export function updateLanguage(skipLoRA = false, skipRightClick = false) {
     setDropdownLanguage('dropdown-character-regional', [LANG.regional_character_left, LANG.regional_character_right, LANG.regional_origina_character_left, LANG.regional_origina_character_right]);
     globalThis.characterListRegional.setValueOnly(globalThis.globalSettings.language === 'en-US');
 
-    // View List
-    setDropdownLanguage('dropdown-view', [LANG.view_angle, LANG.view_camera, LANG.view_background,LANG.view_style]);
+    globalThis.viewTagBar?.updateLanguage?.();
+    globalThis.characterChipBar?.updateLanguage?.();
 
     // Gallery Thumb
     let labels = document.querySelector('#gallery-thumb-span');
     labels.textContent = LANG.gallery_thumb_span;
 
     globalThis.generate.regionalCondition.setTitle(LANG.regional_condition);
-    globalThis.generate.regionalCondition_dummy.setTitle(LANG.regional_condition);
-    globalThis.regional.swap.setTitle(LANG.regional_swap);
+    globalThis.regional.swap?.setTitle?.(LANG.regional_swap);
     globalThis.regional.overlap_ratio.setTitle(LANG.regional_overlap_ratio);
     globalThis.regional.image_ratio.setTitle(LANG.regional_image_ratio);
     globalThis.regional.str_left.setTitle(LANG.regional_str_left);
@@ -175,6 +176,48 @@ export function updateLanguage(skipLoRA = false, skipRightClick = false) {
     globalThis.generate.webui_auth_enable.setTitle(LANG.webui_auth_enable);
     globalThis.generate.busy_retry_seconds.setTitle(LANG.busy_retry_seconds);
     globalThis.generate.busy_retry_counts.setTitle(LANG.busy_retry_counts);
+    const promptTagStylesHost = document.querySelector('.system-settings-prompt-tag-styles');
+    if (promptTagStylesHost) {
+        const titleEl = promptTagStylesHost.querySelector('.system-settings-prompt-tag-styles-title');
+        const hintEl = promptTagStylesHost.querySelector('.system-settings-prompt-tag-styles-hint');
+        const resetEl = promptTagStylesHost.querySelector('.system-settings-prompt-tag-styles-actions button');
+        if (titleEl) titleEl.textContent = LANG.prompt_tag_styles_title || titleEl.textContent;
+        if (hintEl) hintEl.textContent = LANG.prompt_tag_styles_hint || hintEl.textContent;
+        if (resetEl) resetEl.textContent = LANG.prompt_tag_styles_reset || resetEl.textContent;
+        for (const themeLabel of promptTagStylesHost.querySelectorAll('[data-theme-label]')) {
+            const theme = themeLabel.dataset.themeLabel;
+            if (theme === 'dark') {
+                themeLabel.textContent = LANG.prompt_tag_styles_dark || themeLabel.textContent;
+            } else if (theme === 'light') {
+                themeLabel.textContent = LANG.prompt_tag_styles_light || themeLabel.textContent;
+            }
+        }
+        for (const section of promptTagStylesHost.querySelectorAll('.system-settings-prompt-tag-styles-section')) {
+            if (section.dataset.section === 'tag') {
+                section.textContent = LANG.prompt_tag_styles_section_tag || section.textContent;
+            } else if (section.dataset.section === 'text') {
+                section.textContent = LANG.prompt_tag_styles_section_text || section.textContent;
+            }
+        }
+        for (const name of promptTagStylesHost.querySelectorAll('.system-settings-prompt-tag-color-name[data-color-key]')) {
+            const key = name.dataset.colorKey;
+            const group = name.dataset.group;
+            if (!key) {
+                continue;
+            }
+            if (group === 'text') {
+                name.textContent = LANG[`prompt_text_color_${key}`] || key;
+            } else {
+                name.textContent = LANG[`prompt_tag_color_${key}`] || key;
+            }
+        }
+        for (const input of promptTagStylesHost.querySelectorAll('input[data-color-key][data-theme="dark"]')) {
+            input.title = LANG.prompt_tag_styles_dark || input.title;
+        }
+        for (const input of promptTagStylesHost.querySelectorAll('input[data-color-key][data-theme="light"]')) {
+            input.title = LANG.prompt_tag_styles_light || input.title;
+        }
+    }
     globalThis.generate.ws_service?.setTitle(LANG.saac_enable);
     globalThis.generate.ws_addr?.setTitle(LANG.saac_addr);
     globalThis.generate.ws_port?.setTitle(LANG.saac_port);
@@ -196,6 +239,7 @@ export function updateLanguage(skipLoRA = false, skipRightClick = false) {
     globalThis.prompt.negative.setTitle(LANG.api_neg_prompt);
     globalThis.prompt.exclude.setTitle(LANG.prompt_ban);
     globalThis.prompt.autoResize.setTitle(LANG.ptompt_textbox_autoresize);
+    globalThis.prompt.aliasConvert?.setTitle?.(LANG.ptompt_textbox_alias_convert);
     globalThis.prompt.fontSize.setTitle(LANG.ptompt_textbox_fontsize);
     globalThis.prompt.fullPreview?.setTitle?.(LANG.ptompt_textbox_full_preview);
 
@@ -248,8 +292,7 @@ export function updateSettings() {
     globalThis.aiPrompt?.syncFromSettings?.();
 
     globalThis.generate.regionalCondition.setValue(SETTINGS.regional_condition);
-    globalThis.generate.regionalCondition_dummy.setValue(SETTINGS.regional_condition);
-    globalThis.regional.swap.setValue(SETTINGS.regional_swap);
+    globalThis.regional.swap?.setValue?.(SETTINGS.regional_swap);
     globalThis.regional.overlap_ratio.setValue(SETTINGS.regional_overlap_ratio);
     globalThis.regional.image_ratio.setValue(SETTINGS.regional_image_ratio);
     globalThis.regional.str_left.setValue(SETTINGS.regional_str_left);
@@ -278,21 +321,37 @@ export function updateSettings() {
     updateQueuePausedBorder();
 
     globalThis.characterList.updateDefaults(SETTINGS.character1, SETTINGS.character2, SETTINGS.character3, 'None');
-    globalThis.characterList.setTextValue(0, SETTINGS.weights4dropdownlist[4]);
-    globalThis.characterList.setTextValue(1, SETTINGS.weights4dropdownlist[5]);
-    globalThis.characterList.setTextValue(2, SETTINGS.weights4dropdownlist[6]);
-    globalThis.characterListRegional.updateDefaults(SETTINGS.character_left, SETTINGS.character_right, 'None', 'None');
-    globalThis.characterListRegional.setTextValue(0, SETTINGS.weights4dropdownlist[7]);
-    globalThis.characterListRegional.setTextValue(1, SETTINGS.weights4dropdownlist[8]);
+    {
+        const weights = characterDropdownWeights(SETTINGS.weights4dropdownlist);
+        globalThis.characterList.setTextValue(0, weights[0]);
+        globalThis.characterList.setTextValue(1, weights[1]);
+        globalThis.characterList.setTextValue(2, weights[2]);
+        globalThis.characterListRegional.updateDefaults(SETTINGS.character_left, SETTINGS.character_right, 'None', 'None');
+        globalThis.characterListRegional.setTextValue(0, weights[3]);
+        globalThis.characterListRegional.setTextValue(1, weights[4]);
+    }
+    globalThis.characterChipBar?.refresh?.();
+    void globalThis.refreshCharacterThumbs?.();
     
     globalThis.generate.tag_assist.setValue(SETTINGS.tag_assist);
     globalThis.generate.wildcard_random.setValue(SETTINGS.wildcard_random);
 
-    globalThis.viewList.updateDefaults(SETTINGS.view_angle, SETTINGS.view_camera, SETTINGS.view_background, SETTINGS.view_style);
-    globalThis.viewList.setTextValue(0, SETTINGS.weights4dropdownlist[0]);  // tag_angle
-    globalThis.viewList.setTextValue(1, SETTINGS.weights4dropdownlist[1]);  // tag_camera
-    globalThis.viewList.setTextValue(2, SETTINGS.weights4dropdownlist[2]);  // tag_background
-    globalThis.viewList.setTextValue(3, SETTINGS.weights4dropdownlist[3]);  // tag_style
+    {
+        const catalog = SETTINGS.view_tags_user || { angle: [], camera: [], background: [], style: [], _colors: {} };
+        SETTINGS.view_tags_user = catalog;
+        if (globalThis.cachedFiles) {
+            globalThis.cachedFiles.viewTagsUser = catalog;
+        }
+        if (typeof globalThis.viewTagBar?.syncFromSettings === 'function') {
+            globalThis.viewTagBar.syncFromSettings();
+        } else {
+            globalThis.viewTagBar?.setItems?.(SETTINGS.view_tag_items || []);
+        }
+        if (SETTINGS.prompt_pinned_tags && globalThis.globalSettings) {
+            globalThis.globalSettings.prompt_pinned_tags = SETTINGS.prompt_pinned_tags;
+        }
+        globalThis.promptPinnedBars?.syncFromSettings?.();
+    }
 
     // need more careful for sampler and scheduler due to different list
     if (SETTINGS.api_interface==='ComfyUI') {
@@ -378,6 +437,7 @@ export function updateSettings() {
     globalThis.prompt.negative.setValue(SETTINGS.api_neg_prompt);
     globalThis.prompt.exclude.setValue(SETTINGS.prompt_ban);
     globalThis.prompt.autoResize.setValue(SETTINGS.ptompt_textbox_autoresize);
+    globalThis.prompt.aliasConvert?.setValue?.(Boolean(SETTINGS.ptompt_textbox_alias_convert));
     globalThis.prompt.fontSize.setValue(SETTINGS.ptompt_textbox_fontsize);
     // Session-only pin; never persisted — always reset when settings load/switch.
     globalThis.prompt.fullPreview?.setValue?.(false);
@@ -410,7 +470,7 @@ export function updateSettings() {
     globalThis.refiner.ratio.setValue(SETTINGS.api_refiner_ratio);
 
     void callback_api_model_type(0, [globalThis.dropdownList.model_type.getValue()]); //Model Type
-    callback_regional_condition(globalThis.generate.regionalCondition.getValue(), false); //Regional Condition
+    callback_regional_condition(globalThis.generate.regionalCondition.getValue()); //Regional Condition
     
     globalThis.generate.galleryPreviewToggle?.setValue(globalThis.globalSettings.gallery_preview);  // Update the gallery preview toggle checkbox to reflect the current setting
 }

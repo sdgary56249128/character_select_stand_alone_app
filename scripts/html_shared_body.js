@@ -58,7 +58,7 @@ export const sharedBodyHTML = `
       </div>
 
       <div id="full-width">
-        <div class="layout-character-host" data-layout-id="character">
+        <div class="layout-character-host is-slot-collapsed" data-layout-id="character">
           <div class="dropdown-character"></div>
           <div class="dropdown-character-regional"></div>
         </div>
@@ -76,7 +76,6 @@ export const sharedBodyHTML = `
               <div class="generate-cfg"></div>
               <div class="generate-step"></div>
             </div>
-            <div class="dropdown-view"></div>
             <div class="generate-settings-slider generate-settings-check-row">
               <div class="generate-tag-assist"></div>
               <div class="generate-refiner-dummy"></div>
@@ -87,8 +86,8 @@ export const sharedBodyHTML = `
 
           <div class="gallery-main-container" data-layout-id="gallery-main">
             <div class="gallery-main-header">
-              <div class="regional-condition-trigger"></div>
-              <div class="gallery-main-latest"></div>              
+              <div class="gallery-main-latest"></div>
+              <div class="character-mirror-toggle" data-layout-no-empty-drag="true"></div>              
               <div class="gallery-grid-size"></div>
               <div class="queue-autostart-generate-dummy"></div>
               <div class="gallery-main-header-span">
@@ -123,6 +122,7 @@ export const sharedBodyHTML = `
                 <div class="system-settings-busy-retry-seconds"></div>
                 <div class="system-settings-busy-retry-counts"></div>
               </div>
+              <div class="system-settings-prompt-tag-styles"></div>
               <div class="system-settings-main-saac">
                 <div class="system-settings-saac-enable"></div>
                 <div class="system-settings-saac-addr"></div>
@@ -140,25 +140,6 @@ export const sharedBodyHTML = `
                   <div class="system-settings-labeled-hint" data-settings-hint="backend_log_copy"></div>
                   <div class="system-settings-backend-log-copy"></div>
                 </div>
-              </div>
-              <div class="system-settings-hotkeys">
-                <div class="system-settings-labeled">
-                  <div class="system-settings-labeled-hint" data-settings-hint="hotkey_favorite_add"></div>
-                  <div class="system-settings-hotkey-actions">
-                    <div class="system-settings-hotkey-add-current system-settings-hotkey-value"></div>
-                    <div class="system-settings-hotkey-add-change"></div>
-                    <div class="system-settings-hotkey-add-default"></div>
-                  </div>
-                </div>
-                <div class="system-settings-labeled">
-                  <div class="system-settings-labeled-hint" data-settings-hint="hotkey_favorite_del"></div>
-                  <div class="system-settings-hotkey-actions">
-                    <div class="system-settings-hotkey-del-current system-settings-hotkey-value"></div>
-                    <div class="system-settings-hotkey-del-change"></div>
-                    <div class="system-settings-hotkey-del-default"></div>
-                  </div>
-                </div>
-                <div class="system-settings-labeled-hint" data-settings-hint="hotkey_favorite_search"></div>
               </div>
               <div class="system-settings-main-2">
                 <div></div>
@@ -224,7 +205,7 @@ export const sharedBodyHTML = `
 
           <div class="regional-condition-container" data-layout-id="regional-condition">
             <div class="regional-condition-header">
-              <div class="regional-condition-trigger-dummy"></div>
+              <div class="regional-condition-trigger"></div>
               <div></div>
               <div class="regional-condition-header-span">
                 <span id="regional-condition-span">Regional</span>
@@ -233,8 +214,6 @@ export const sharedBodyHTML = `
             </div>
             <div class="regional-condition-main">
               <div class="regional-condition-settings-1">
-                <div></div>
-                <div class="regional-condition-swap"></div>
                 <div class="regional-condition-image-ratio"></div>
                 <div class="regional-condition-overlap-ratio"></div>
                 <div class="regional-condition-strength-left"></div>
@@ -452,12 +431,15 @@ export const sharedBodyHTML = `
           </div>
 
           <div id="prompt-text-container" data-layout-id="prompt-text" data-layout-empty-drag="true">
-            <div id="prompt-textbox-settings">              
+            <div id="prompt-textbox-settings">
+              <div class="prompt-add-grid" data-layout-no-empty-drag="true"></div>
               <div class="prompt-textbox-autoresize"></div>
+              <div class="prompt-textbox-alias-convert"></div>
               <div class="prompt-textbox-fontsize"></div>
               <div class="prompt-textbox-full-preview"></div>
             </div>
             <div class="prompt-common">common</div>
+            <div class="prompt-view-tags"></div>
             <div class="prompt-positive">positive</div>
             <div class="prompt-positive-right">positive-right</div>
             <div class="prompt-negative">negative</div>

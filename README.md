@@ -7,14 +7,17 @@ A Stand Alone App with AI prompt, Semi-auto Tag Complete and ComfyUI/Forge Neo(W
 > The default thumbList is based on `waiIllustriousSDXL_v160`. There are two alternative thumbList: `waiANIMA_v10Base10` and `waiNSFWIllustrious_v120`. Will download automatically from `HuggingFace` once you have selected it. 
 > Create your own thumbList with [SAA Thumb Generator](https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/scripts/python/thumb-generator/README.md)
 
+> [!IMPORTANT]
+> CumfyUI broke Flux2 VAE since `0.43`, for 10/20 series use [Override VAE are for Turing/Pascal GPUs](https://github.com/Comfy-Org/ComfyUI/issues/17612).         
+
 > [!TIP]
-> FP16 Compute, Sage Attention, and [Override VAE are for Turing/Pascal GPUs](https://github.com/Comfy-Org/ComfyUI/issues/17612). Newer cards can leave them off. See [Turing FP16](#turing-fp16-rtx-20-series).       
+> FP16 Compute, Sage Attention. Newer cards can leave them off. See [Turing FP16](#turing-fp16-rtx-20-series).       
 
 <img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/overall01.png" width=45%><img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/overall03.png" width=45%>
 
 | Verified | [ComfyUI](https://github.com/comfyanonymous/ComfyUI)  | [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) |
 | --- | --- | --- | 
-| Release | 0.44.0 | 2.31.0 |
+| Release | 0.47.2 | 2.31.0 |
 | Refiner (SDXL) | Yes | Yes |
 | Image Color Transfer (ALL) | Yes | No |
 | Regional Condition / Couple (SDXL/Anima) | Yes | Yes |
@@ -24,14 +27,13 @@ A Stand Alone App with AI prompt, Semi-auto Tag Complete and ComfyUI/Forge Neo(W
 | MiraITU | Yes | No |
 
 > [!IMPORTANT]
-> *ComfyUI Desktop not support SAA*       
+> *ComfyUI Desktop not support SAA, ask them, stupid/abuse post will block*        
 > *Removed A1111 from support list due to a lack of maintenance, A1111 still working with SAA, but will not test on it*        
 > 
 > *Online Character Select* [Hugging Face Space](https://huggingface.co/spaces/flagrantia/character_select_saa)             
 >
 > For browser based SAAC, check [README_SAAC.md](https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/README_SAAC.md)           
 > SAAC is **read-only by default**. It can generate, load host settings, switch layout mode, and save only to `saac_settings.json`. Dragged layout is not written, and a missing thumbList is not downloaded. The host `SAAC read-only` switch stays with the live host when switching settings. Turn it off in host `Settings` if a client should write this PC.       
- 
 > For Python based CLI tool for OpenClaw [SAA Agent](https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/scripts/python/saa-agent/README_HUMAN.md) and [ClawHub](https://clawhub.ai/mirabarukaso/saa-agent)         
 
 ## thumbList manually download guide
@@ -69,7 +71,7 @@ Navigate to my [HF dataset](https://huggingface.co/datasets/flagrantia/character
 > 
 > For ComfyUI, you need latest [ComfyUI_Mira](https://github.com/mirabarukaso/ComfyUI_Mira) for SAA.     
 >
-> *One-Click package v2.12.3*    
+> *One-Click package v2.13.1*    
 > The full package [embeded_env_for_SAA](https://huggingface.co/datasets/flagrantia/character_select_stand_alone_app/resolve/main/embeded_env_for_SAA.zip)      
 
 Clone this repo into your local folder     
@@ -93,6 +95,11 @@ npm install
 ```
 ------
 # Highlights
+## Chip Prompt
+Mix pinned tag chips with normal prompt text on `Common` / `Positive` / `Positive right`. Extract a token with `Shift+Enter` or right-click **Extract Tag**; chips dock above or below the box, drag to reorder, and open an editor for weight or text. Generate joins top chips → textarea → bottom chips, with safe `\(` / `\)` normalize and Danbooru-preferring category lookup (aliases / translate names supported).     
+
+<img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/chip_prompt.png" width=45%>
+
 ## Gallery A|B Compare
 Compare two gallery images (or up to two from Image Info) with a slider wipe (left/right or top/bottom via `↔` / `↕`), same-spot A/B toggle, shared pan/zoom, and optional in-app fullscreen. Pin with the side `+A` / `+B` button, right-click, or Image Info; exit with `✕A|B`. `<>` switches slider wipe vs toggle while comparing. While comparing, Hires Fix stays off and new generations still join the queue without jumping the view.     
 
@@ -445,7 +452,7 @@ Try SAA Regional Condition with only 3 steps:
 <img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/regionalCondition.png" width=35%>   
 
 ## Semi-Auto Tag Complete
-Tags credits from [DraconicDragon/dbr-e621-lists-archive/danbooru_e621_merged_2026-04-01_pt20-ia-dd-ed-spc.csv](https://github.com/DraconicDragon/dbr-e621-lists-archive/blob/main/tag-lists/danbooru_e621_merged/README.MD)    
+Tags credits from [DraconicDragon/danbooru_e621_merged_2026-10-01_pt20-ia-dd-ed-spc.csv](https://github.com/DraconicDragon/dbr-e621-lists-archive/blob/main/tag-lists/danbooru_e621_merged/README.MD)    
 
 <img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/tagAutoComplete.png" width=45%>   
 
@@ -456,7 +463,8 @@ Use `mouse` to select the prompt word, but you can also use the `keyboard up and
 `ctrl + up` and `ctrl + down` arrow to adjust the weight of the current tag, or adjust multiple tags by selecting a fragment, the usage is similar to comfyui and webui, but some details of the logic may be different.      
 
 Supports English and Chinese(translate file required) tag search.     
-**Special thanks to Kiratian(天痕) for helping to translate the tags into Chinese version.**
+**Special thanks to Kiratian(天痕) for helping to translate the 1st revision tags into Chinese.**
+**2nd revision added by Qwen3.8-27B**
 
 *Artist Search for Anima and others*
 Activate it using the `@` symbol. The result will be filtered by groups `1` and `8`.       
@@ -471,6 +479,7 @@ To apply the `Artist` tag in `Anima Model`, you need to add an `@` symbol at the
 | `[M]` | 5 | Meta | Danbooru |
 | `<G>` | 7 | General | E621 |
 | `<A>` | 8 | Artist | E621 |
+| `<N>` | 9 | Contributor | E621 |
 | `<©>` | 10 | Copyright | E621 |
 | `<C>` | 11 | Character | E621 |
 | `<S>` | 12 | Species | E621 |
@@ -507,7 +516,7 @@ LoRA in `Common Prompt` also works if you have the same one. If you don't like L
 ### Preview and Search
 The Character List supports keywords search in both Chinese and English.      
 
-<img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/characterPreview.png" width=45%>
+<img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/characterPreview.png" width=35%>
 
 ## Top buttons and Right Click Menu      
 Top buttons from Left to right: Save Settings, Reload Model List, Refresh page, Right to Left, Theme Switch.     

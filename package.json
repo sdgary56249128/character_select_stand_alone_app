@@ -5,28 +5,28 @@
   "keywords": [],
   "main": "./main.js",
   "type": "module",
-  "version": "2.12.2",
+  "version": "2.13.3",
   "author": "oOkami",
   "scripts": {
     "test": "node --experimental-test-module-mocks --test",
     "start": "electron .",
-    "package": "electron-packager ./ saa --platform=win32 --out=release --overwrite --ignore=^/settings/^.*\\.json --ignore=^/models/tagger/^.*\\.onnx --ignore=^/models/tagger/^.*\\.json --ignore=^/models/tagger/^.*\\.csv --ignore=^/html/ca/^.*\\.pem --ignore=^/examples/^.*\\.png --ignore=^/scripts/python/thumb-compare/data/^.*\\.* --ignore=^/scripts/python/thumb-compare/output/^.*\\.* --ignore=^/scripts/python/thumb-compare/thumb_image^.*/^.*\\.webp",
+    "package": "electron-packager ./ saa --platform=win32 --out=release --overwrite --ignore=/settings/[A-Za-z0-9_.-]+\\.json$ --ignore=/settings/ui_layout/(?!_global\\.json$) --ignore=/settings/view_tags --ignore=/settings/oc --ignore=/settings/ai --ignore=/models/tagger/.*\\.onnx$ --ignore=/models/tagger/.*\\.json$ --ignore=/models/tagger/.*\\.csv$ --ignore=/html/ca/.*\\.pem$ --ignore=/examples/.*\\.png$ --ignore=/scripts/python/thumb-compare/data/ --ignore=/scripts/python/thumb-compare/output/ --ignore=/scripts/python/thumb-compare/thumb_image",
     "package_mac": "electron-packager ./ saa --platform=darwin --out=release --overwrite"
   },
   "devDependencies": {
     "adm-zip": "^0.6.1",
-    "electron": "^45.2.3"
+    "electron": "^45.6.1"
   },
   "dependencies": {
     "async-mutex": "^0.5.0",
     "bcrypt": "^6.0.0",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.3",
+    "express-rate-limit": "^8.7.5",
     "helmet": "^8.1.0",
     "js-yaml": "^5.5.0",
     "onnxruntime-node": "^1.31.1",
-    "sharp": "^0.35.5",
-    "ws": "^8.22.2"
+    "sharp": "^0.35.6",
+    "ws": "^8.23.1"
   },
   "overrides": {
     "onnxruntime-node": {

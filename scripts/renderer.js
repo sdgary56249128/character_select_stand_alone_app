@@ -1,21 +1,32 @@
 import { updateLanguage, updateSettings, applyWsServiceSettings, applyWsServiceLock, applySaacReadonlyUi, syncSkipDoubleLayerInput } from './renderer/language.js';
 import { setupGallery, GRID_SIZE_MIN, GRID_SIZE_MAX, GRID_SIZE_STEP, GRID_SIZE_DEFAULT } from './renderer/customGallery.js';
 import { setupThumbOverlay, setupThumb } from './renderer/customThumbGallery.js';
-import { setupSuggestionSystem } from './renderer/tagAutoComplete.js';
+import { setupSuggestionSystem } from './renderer/prompt/tagAutoComplete.js';
+import { setupPromptTagStylesSettings } from './renderer/prompt/promptTagMode.js';
+import {
+    DEFAULT_PROMPT_TEXT_COLORS_DARK,
+    DEFAULT_PROMPT_TEXT_COLORS_LIGHT,
+} from './renderer/prompt/promptTagStylesShared.js';
+import { setupPromptPinnedTagBars } from './renderer/components/myPromptPinnedTagBar.js';
+import { normalizePromptPinnedTags } from './renderer/prompt/promptPinnedTags.js';
 import { setupButtonOverlay, customCommonOverlay } from './renderer/customOverlay.js';
-import { myCharacterList, myRegionalCharacterList, myViewsList, myLanguageList, mySimpleList } from './renderer/components/myDropdown.js';
+import { myCharacterList, myRegionalCharacterList, myLanguageList, mySimpleList } from './renderer/components/myDropdown.js';
+import { setupViewTagBar } from './renderer/components/myViewTagBar.js';
+import { setupCharacterChipBar } from './renderer/components/characterChipBar.js';
+import { installCharacterSlotStore } from './renderer/prompt/characterSlots.js';
+import { applyOcCatalog } from './renderer/prompt/ocUser.js';
 import { callback_mySettingList, callback_api_model_select, callback_api_model_type, callback_api_interface, callback_forge_fp16_switch, notifySageFp16Cast, 
     callback_generate_start, callback_generate_skip, callback_generate_skip_current, callback_generate_cancel,
-    callback_regional_condition, callback_controlnet, callback_adetailer, callback_queue_autostart,
-    callback_thumb_select, callback_ptompt_textbox_autoresize, callback_ptompt_textbox_fontsize
+    callback_regional_condition, callback_controlnet, callback_adetailer, callback_queue_autostart, refreshCharacterThumbs,
+    callback_thumb_select, callback_ptompt_textbox_autoresize, callback_ptompt_textbox_alias_convert, callback_ptompt_textbox_fontsize
  } from './renderer/callbacks.js';
 import { setupSlider } from './renderer/components/mySlider.js';
 import { setupCheckbox } from './renderer/components/myCheckbox.js';
 import { setupButtons, setupSplitButton, createSplitMenuApi, toggleButtons, showCancelButtons } from './renderer/components/myButtons.js';
 import { setupCollapsed, setupSaveSettingsToggle, setupDeleteSettingsToggle, setupModelReloadToggle, 
-    setupFuctionKeys, setupSwapToggle, reloadFiles, doSwap, createFavoriteHotkeyControls } from './renderer/components/myCollapsed.js';
+    setupFuctionKeys, setupSwapToggle, reloadFiles, doSwap } from './renderer/components/myCollapsed.js';
 import { setupTextbox, setupInfoBox } from './renderer/components/myTextbox.js';
-import { setupFullPromptPreview } from './renderer/fullPromptPreview.js';
+import { setupFullPromptPreview } from './renderer/prompt/fullPromptPreview.js';
 import { setupAspectRatioLock } from './renderer/aspectRatioLock.js';
 import { from_main_updateGallery, from_main_updatePreview, from_main_customOverlayProgress } from './renderer/generate_backend.js';
 import { setupLoRA } from './renderer/slots/myLoRASlot.js';
@@ -173,7 +184,6 @@ export async function setupHeader(SETTINGS, FILES, LANG){
 
 export async function setupLeftRight(SETTINGS, FILES, LANG) {
     // Init Left
-    globalThis.viewList = myViewsList('dropdown-view', FILES.viewTags);        
     setupGallery('gallery-main-main');        
     globalThis.infoBox = {
         image: setupInfoBox('image-infobox-main', LANG.output_info, '', true, 320),            
@@ -219,8 +229,7 @@ export async function createGenerate(SETTINGS, FILES, LANG) {
         lastNeg: 'bad quality,worst quality,worst detail,sketch',
         loadingMessage: null,
 
-        regionalCondition: setupCheckbox('regional-condition-trigger', LANG.regional_condition, SETTINGS.regional_condition, true, (value) => { callback_regional_condition(value, false); }),
-        regionalCondition_dummy: setupCheckbox('regional-condition-trigger-dummy', LANG.regional_condition, SETTINGS.regional_condition, true, (value) => { callback_regional_condition(value, true); }),
+        regionalCondition: setupCheckbox('regional-condition-trigger', LANG.regional_condition, SETTINGS.regional_condition, true, (value) => { callback_regional_condition(value); }),
         scrollToLatest: setupCheckbox('gallery-main-latest', LANG.scroll_to_last, SETTINGS.scroll_to_last, true, (value) => { globalThis.globalSettings.scroll_to_last = value; }),
         gridSize: setupSlider('gallery-grid-size', LANG.gallery_grid_size_hint,
             {min: GRID_SIZE_MIN, max: GRID_SIZE_MAX, step: GRID_SIZE_STEP, defaultValue: SETTINGS.gallery_grid_size ?? GRID_SIZE_DEFAULT, tooltipValue: true},
@@ -464,8 +473,6 @@ export async function createGenerate(SETTINGS, FILES, LANG) {
         }, async () => {
             await copyBackendLog();
         }),
-        ...createFavoriteHotkeyControls(),
-
         queueAutostart:setupCheckbox('queue-autostart-generate', LANG.generate_auto_start, SETTINGS.generate_auto_start,
             true, async (value) => {
                 await callback_queue_autostart(value, false);
@@ -517,42 +524,46 @@ export async function createGenerate(SETTINGS, FILES, LANG) {
     }
 
     globalThis.generate.aspectLock?.restoreFromSettings?.(SETTINGS);
+    setupPromptTagStylesSettings();
 }
 
 export async function createPrompt(SETTINGS, FILES, LANG) {
     console.log('Creating globalThis.prompt');
+    const textColors = SETTINGS.css_style === 'light'
+        ? DEFAULT_PROMPT_TEXT_COLORS_LIGHT
+        : DEFAULT_PROMPT_TEXT_COLORS_DARK;
     globalThis.prompt = {
         common: setupTextbox('prompt-common', LANG.custom_prompt, {
             value: SETTINGS.custom_prompt,
-            defaultTextColor: 'darkorange',
+            defaultTextColor: textColors.common,
             minLines: 3,
             maxLines: 50,
             shrinkToContent: true
             }, false, (value) => { globalThis.globalSettings.custom_prompt = value; }),
         positive: setupTextbox('prompt-positive', LANG.api_prompt, {
             value: SETTINGS.api_prompt,
-            defaultTextColor: 'LawnGreen',
+            defaultTextColor: textColors.positive,
             minLines: 3,
             maxLines: 50,
             shrinkToContent: true
             }, false, (value) => { globalThis.globalSettings.api_prompt = value; }),
         positive_right: setupTextbox('prompt-positive-right', LANG.api_prompt, {    //Regional Condition
             value: SETTINGS.api_prompt_right,
-            defaultTextColor: 'LawnGreen',
+            defaultTextColor: textColors.positive_right,
             minLines: 3,
             maxLines: 50,
             shrinkToContent: true
             }, false, (value) => { globalThis.globalSettings.api_prompt_right = value; }),
         negative: setupTextbox('prompt-negative', LANG.api_neg_prompt, {
             value: SETTINGS.api_neg_prompt,
-            defaultTextColor: 'Crimson',
+            defaultTextColor: textColors.negative,
             minLines: 2,
             maxLines: 50,   // Local change: was 10, grow instead of scrolling
             shrinkToContent: true
             }, false, (value) => { globalThis.globalSettings.api_neg_prompt = value; }),
         exclude: setupTextbox('prompt-exclude', LANG.prompt_ban, {
             value: SETTINGS.prompt_ban,
-            defaultTextColor: 'khaki',
+            defaultTextColor: textColors.exclude,
             minLines: 1,
             maxLines: 50,   // Local change: was 10, grow instead of scrolling
             shrinkToContent: true
@@ -560,11 +571,27 @@ export async function createPrompt(SETTINGS, FILES, LANG) {
         autoResize: setupCheckbox('prompt-textbox-autoresize', LANG.ptompt_textbox_autoresize,
             true, true, callback_ptompt_textbox_autoresize
         ),
+        aliasConvert: setupCheckbox('prompt-textbox-alias-convert', LANG.ptompt_textbox_alias_convert,
+            false, true, callback_ptompt_textbox_alias_convert
+        ),
         fullPreview: setupFullPromptPreview('prompt-textbox-full-preview', LANG.ptompt_textbox_full_preview),
         fontSize: setupSlider('prompt-textbox-fontsize', LANG.ptompt_textbox_fontsize,
             {min:6, max:22, step:1, defaultValue:14, tooltipValue: true}, callback_ptompt_textbox_fontsize, true
         )
     }
+    globalThis.viewTagBar = setupViewTagBar('prompt-view-tags');
+    globalThis.viewTagBar?.syncFromSettings?.();
+    globalThis.characterChipBar = setupCharacterChipBar();
+    void refreshCharacterThumbs();
+    globalThis.globalSettings.prompt_pinned_tags = normalizePromptPinnedTags(
+        SETTINGS.prompt_pinned_tags || globalThis.globalSettings.prompt_pinned_tags
+    );
+    globalThis.promptPinnedBars = setupPromptPinnedTagBars({
+        common: document.querySelector('.prompt-common'),
+        positive: document.querySelector('.prompt-positive'),
+        positive_right: document.querySelector('.prompt-positive-right'),
+    });
+    globalThis.promptPinnedBars?.syncFromSettings?.();
     console.log('Creating setupSuggestionSystem');
     setupSuggestionSystem();
 }
@@ -602,8 +629,6 @@ export async function createHifixRefiner(SETTINGS, FILES, LANG) {
 export async function createRegional(SETTINGS, FILES, LANG) {
     console.log('Creating globalThis.regional');
     globalThis.regional = {
-        swap: setupCheckbox('regional-condition-swap', LANG.regional_swap, SETTINGS.regional_swap, true,
-            (value) => { globalThis.globalSettings.regional_swap = value; }),
         overlap_ratio: setupSlider('regional-condition-overlap-ratio', LANG.regional_overlap_ratio, {min:0, max:200, step:10, defaultValue:SETTINGS.regional_overlap_ratio},
             (value) => { globalThis.globalSettings.regional_overlap_ratio = value; }),
         image_ratio: setupSlider('regional-condition-image-ratio', LANG.regional_image_ratio, {min:10, max:90, step:5, defaultValue:SETTINGS.regional_image_ratio},
@@ -622,6 +647,13 @@ export async function createRegional(SETTINGS, FILES, LANG) {
 export async function createAI() {
     console.log('Creating AI prompt panel');
     await setupAiPromptPanel();
+}
+
+export function showCharacterPickerHint() {
+    const LANG = globalThis.cachedFiles?.language?.[globalThis.globalSettings?.language] || {};
+    const message = LANG.character_picker_hint
+        || 'Characters and original characters are chosen from the +Tag button to the top left of Prompt section.';
+    globalThis.overlay?.custom?.createErrorOverlay?.(message, message);
 }
 
 async function init(){
@@ -654,7 +686,12 @@ async function init(){
             tagAssist: cachedFiles.tagAssist,
 
             ocList: cachedFiles.ocCharacters,
-            viewTags: cachedFiles.viewTags,            
+            ocListBuiltin: cachedFiles.ocCharacters,
+            ocUser: globalThis.globalSettings?.oc_user || cachedFiles.ocUser || {},
+            viewTags: cachedFiles.viewTags,
+            viewTagsUser: globalThis.globalSettings?.view_tags_user
+                || cachedFiles.viewTagsUser
+                || { angle: [], camera: [], background: [], style: [], _colors: {} },
             settingList: await globalThis.api.getSettingFiles(),
             loadingWait:`data:image/webp;base64,${cachedFiles.loadingWait.data}`,
             loadingFailed:`data:image/webp;base64,${cachedFiles.loadingFailed.data}`,
@@ -678,6 +715,8 @@ async function init(){
         globalThis.cachedFiles.aDetailerList = await globalThis.api.getADetailerList(SETTINGS.api_interface);
         globalThis.cachedFiles.ONNXList = await globalThis.api.getONNXList(SETTINGS.api_interface);
 
+        applyOcCatalog(cachedFiles.ocCharacters, globalThis.globalSettings?.oc_user || cachedFiles.ocUser);
+        installCharacterSlotStore();
         globalThis.cachedFiles.characterListArray = Object.entries(FILES.characterList);
         globalThis.cachedFiles.ocListArray = Object.entries(FILES.ocList);
         globalThis.cachedFiles.imageTaggerModels = await globalThis.api.getImageTaggerModels();
@@ -765,6 +804,7 @@ async function init(){
 
             globalThis.globalSettings.lastLoadedSettings = `settings`;
         }
+        showCharacterPickerHint();
     } catch (error) {
         console.error('Error:', error);
     }

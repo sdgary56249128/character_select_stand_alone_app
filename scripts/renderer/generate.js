@@ -7,10 +7,49 @@ import { setADetailerModelList } from './slots/myADetailerSlot.js';
 import { processRandomString } from './tools/nestedBraceParsing.js';
 import { convertToMultipleOfNFloor, checkNumberInRange } from './tools/numbers.js';
 import { setQueueAutoStart } from './callbacks.js';
-import { filterPrompts } from './tools/promptFilter.js';
+import { filterPrompts } from './prompt/promptFilter.js';
+import {
+    canonicalizeAliasesInPrompt,
+    canonicalizePromptPair,
+    formatAliasConvertFinalInfo,
+} from './prompt/aliasCanonicalize.js';
 import { isAutoRetryRunning, startAutoRetry } from './tools/autoRetry.js';
 import { formatBoundingPreview, finalizePositivePrompt } from './bounding.js';
 import { readForgeDtypeSettings } from '../main/sageFp16Switch.js';
+import {
+    formatViewTagOutput,
+    mergeViewTagsCatalog,
+    normalizeViewTagItems,
+    resolveRandomViewTag,
+} from './prompt/viewTags.js';
+import { serializePromptTextFast } from './prompt/promptSerialize.js';
+import { ocSlotRawPrompt } from './prompt/characterSlots.js';
+import { getPromptTextColor } from './prompt/promptTagMode.js';
+import {
+    joinPromptBox,
+    normalizePromptPinnedTags,
+} from './prompt/promptPinnedTags.js';
+
+function readPromptSerialized(component, boxKey = null) {
+    const raw = typeof component?.getValue === 'function' ? component.getValue() : '';
+    let text = raw;
+    try {
+        text = serializePromptTextFast(raw);
+    } catch (error) {
+        console.warn('[Generate] prompt serialize failed, using raw', error?.message || error);
+        text = raw;
+    }
+    if (!boxKey) {
+        return text;
+    }
+    try {
+        const store = normalizePromptPinnedTags(globalThis.globalSettings?.prompt_pinned_tags);
+        return joinPromptBox(store[boxKey], text);
+    } catch (error) {
+        console.warn('[Generate] pinned join failed, using text only', error?.message || error);
+        return text;
+    }
+}
 
 
 export const REPLACE_AI_MARK = '_|REPLACE_AI_PROMPT|_';
@@ -137,7 +176,6 @@ function fnv1aHash(text) {
 
 export function hashHiresSubmit(seed) {
     const regional = Boolean(globalThis.globalSettings?.regional_condition);
-    const characterList = regional ? globalThis.characterListRegional : globalThis.characterList;
     const snapshot = {
         seed,
         regional,
@@ -155,14 +193,11 @@ export function hashHiresSubmit(seed) {
         positive: readComponentValue(globalThis.prompt?.positive),
         positiveRight: readComponentValue(globalThis.prompt?.positive_right),
         negative: readComponentValue(globalThis.prompt?.negative),
-        characters: typeof characterList?.getKey === 'function' ? characterList.getKey() : [],
-        characterWeights: [0, 1, 2, 3].map((index) => (
-            typeof characterList?.getTextValue === 'function' ? characterList.getTextValue(index) : ''
-        )),
-        views: typeof globalThis.viewList?.getValue === 'function' ? globalThis.viewList.getValue() : [],
-        viewWeights: [0, 1, 2, 3].map((index) => (
-            typeof globalThis.viewList?.getTextValue === 'function' ? globalThis.viewList.getTextValue(index) : ''
-        )),
+        characters: globalThis.characterSlots?.activeSlots?.() || [],
+        characterWeights: (globalThis.characterSlots?.activeSlots?.() || []).map((slot) => slot.weight),
+        views: typeof globalThis.viewTagBar?.getItems === 'function'
+            ? globalThis.viewTagBar.getItems()
+            : (globalThis.globalSettings?.view_tag_items || []),
         hf: {
             model: readComponentValue(globalThis.hifix?.model),
             scale: readComponentValue(globalThis.hifix?.scale),
@@ -197,141 +232,105 @@ export function clearHiresSubmitHash() {
     }
 }
 
-function createViewTag(view_list, in_tag, seed, weight) {
-    let out_tag = '';
-
-    if (in_tag.toLowerCase() === 'random') {
-        if (!globalThis.cachedFiles.viewTags[view_list]) {
-            console.error( `[createViewTag] Invalid view_list: ${view_list}`);
-            return '';
-        }
-        const tags = globalThis.cachedFiles.viewTags[view_list];
-        const index = seed % tags.length;
-        const selectedIndex = (index === 0 || index === 1) ? 2 : index;
-        out_tag = `${tags[selectedIndex].toLowerCase()}`;
-    } else if (in_tag.toLowerCase() === 'none') {
-        return '';
-    } else {
-        out_tag = `${in_tag.toLowerCase()}`;
-    }
-
-    out_tag = out_tag.trim().replaceAll('\\', '\\\\').replaceAll('(', String.raw`\(`).replaceAll(')', String.raw`\)`);
-    if(out_tag !== '' && weight !== 1) {
-        out_tag = `(${out_tag}:${weight})`;
-    }
-    return out_tag;
-}
-
 export function getViewTags(seed) {
-    const tag_angle = createViewTag('angle', globalThis.viewList.getValue()[0], seed, globalThis.viewList.getTextValue(0));
-    const tag_camera = createViewTag('camera', globalThis.viewList.getValue()[1], seed, globalThis.viewList.getTextValue(1));
-    const tag_background = createViewTag('background', globalThis.viewList.getValue()[2], seed, globalThis.viewList.getTextValue(2));
-    const tag_style = createViewTag('style', globalThis.viewList.getValue()[3], seed, globalThis.viewList.getTextValue(3));
-
-    let combo = '';
-    if(tag_angle !== '') 
-        combo += `${tag_angle}, `;
-
-    if(tag_camera !== '') 
-        combo += `${tag_camera}, `;
-
-    if(tag_background !== '') 
-        combo += `${tag_background}, `;
-
-    if(tag_style !== '') 
-        combo += `${tag_style}, `;
-
-    return combo;
-}
-
-async function createCharacters(index, seeds) {
-    const FILES = globalThis.cachedFiles;
-    const character = globalThis.characterList.getKey()[index];
-    const isValueOnly = globalThis.characterList.isValueOnly();
-    const seed = seeds[index];
-
-    if (character.toLowerCase() === 'none') {
-        return { tag: '', tag_assist: '', thumb: null, info: '', neg_tags: '' };
+    const items = normalizeViewTagItems(
+        globalThis.viewTagBar?.getItems?.()
+        ?? globalThis.globalSettings?.view_tag_items
+    );
+    if (items.length === 0) {
+        return '';
     }
 
-    const isOriginalCharacter = index === 3;
-    const { tag, thumb, info, weight, name } = isOriginalCharacter
-        ? handleOriginalCharacter(character, seed, isValueOnly, index, FILES)
-        : await handleStandardCharacter(character, seed, isValueOnly, index, FILES);
-
-    const { tag: parsedTag, neg_tags } = splitTagNegativePrompt(tag);
-
-    const tagAssist = getTagAssist(parsedTag, globalThis.generate.tag_assist.getValue(), FILES, index, info);
-    if (tagAssist.tas !== '')
-        tagAssist.tas = `${tagAssist.tas}, `;
-    return {
-        tag: isOriginalCharacter ? parsedTag : parsedTag.replaceAll('\\', '\\\\').replaceAll('(', String.raw`\(`).replaceAll(')', String.raw`\)`),
-        tag_assist: isOriginalCharacter? '' : tagAssist.tas,
-        thumb,
-        info: tagAssist.info,
-        weight: weight,
-        characterName:name,
-        neg_tags: neg_tags
-    };
+    const catalog = mergeViewTagsCatalog(
+        globalThis.cachedFiles?.viewTags,
+        globalThis.globalSettings?.view_tags_user
+        || globalThis.cachedFiles?.viewTagsUser
+    );
+    const parts = [];
+    for (const item of items) {
+        if (item.enabled === false) {
+            continue;
+        }
+        let text = item.text;
+        if (item.random) {
+            text = resolveRandomViewTag(item.category, seed, catalog);
+        }
+        const formatted = formatViewTagOutput(text, item.weight);
+        if (formatted) {
+            parts.push(formatted);
+        }
+    }
+    return parts.length ? `${parts.join(', ')}, ` : '';
 }
 
-async function handleStandardCharacter(character, seed, isValueOnly, index, FILES) {
-    let tag, thumb, info, name;
-    const randomMode = characterRandomMode(character);
-    if (randomMode) {
-        const picked = pickRandomCharacterEntry(FILES.characterListArray, seed, randomMode);
+function emptyCharacterResult(weight = 1) {
+    return { tag: '', tag_assist: '', thumb: null, info: '', weight, characterName: '', neg_tags: '', isOc: false };
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity
+export async function resolveCharacterSlot(slot, index, seed, side) {
+    const FILES = globalThis.cachedFiles || {};
+    const isValueOnly = globalThis.globalSettings?.language === 'en-US';
+    if (!slot?.type || slot.enabled === false) {
+        return emptyCharacterResult();
+    }
+    const weight = Number.isFinite(Number(slot.weight)) ? Number(slot.weight) : 1;
+    const isOc = slot.type === 'oc' || slot.type === 'random_oc_all' || slot.type === 'random_oc_fav';
+    let tag = '';
+    let thumb = null;
+    let info = '';
+    let name = '';
+
+    if (slot.type === 'random_all' || slot.type === 'random_fav') {
+        const mode = slot.type === 'random_fav' ? 'fav' : 'all';
+        const picked = pickRandomCharacterEntry(FILES.characterListArray, seed, mode);
         if (!picked) {
-            console.warn('[handleStandardCharacter] No favorite characters to randomize');
-            return { tag: '', thumb: null, info: '', weight: globalThis.characterList.getTextValue(index), name: '' };
+            console.warn('[resolveCharacterSlot] No characters to randomize');
+            return emptyCharacterResult(weight);
         }
         tag = picked[1];
         thumb = await decodeThumb(picked[0]);
-        info = formatCharacterInfo(index, isValueOnly, {
-        key: picked[0],
-        value: picked[1]
-        });
-        if(globalThis.globalSettings.language === 'en-US')
-            name = picked[1];
-        else
-            name = picked[0];
-    } else {
-        tag = FILES.characterList[character];
-        thumb = await decodeThumb(character);
-        info = formatCharacterInfo(index, isValueOnly, {
-        key: character,
-        value: globalThis.characterList.getValue()[index]
-        });
-        if(globalThis.globalSettings.language === 'en-US')
-            name = tag;
-        else
-            name = character;
-    }
-    const weight = globalThis.characterList.getTextValue(index);
-    return { tag, thumb, info, weight, name };
-}
-
-function handleOriginalCharacter(character, seed, isValueOnly, index, FILES) {
-    let tag, info, name;
-    const randomMode = characterRandomMode(character);
-    if (randomMode) {
-        const picked = pickRandomCharacterEntry(FILES.ocListArray, seed, randomMode);
+        info = formatCharacterInfo(index, isValueOnly, { key: picked[0], value: picked[1] });
+        name = isValueOnly ? picked[1] : picked[0];
+    } else if (slot.type === 'random_oc_all' || slot.type === 'random_oc_fav') {
+        const mode = slot.type === 'random_oc_fav' ? 'fav' : 'all';
+        const picked = pickRandomOcEntry(seed, mode);
         if (!picked) {
-            console.warn('[handleOriginalCharacter] No favorite characters to randomize');
-            return { tag: '', thumb: null, info: '', weight: globalThis.characterList.getTextValue(index), name: '' };
+            console.warn('[resolveCharacterSlot] No OC to randomize');
+            return emptyCharacterResult(weight);
         }
         tag = picked[1];
-        info = formatOriginalCharacterInfo({
-        key: picked[0],
-        value: picked[1]
-        });
+        info = formatOriginalCharacterInfo({ key: picked[0], value: tag }, isValueOnly);
         name = picked[0];
+    } else if (isOc) {
+        tag = ocSlotRawPrompt(slot, side);
+        info = formatOriginalCharacterInfo({ key: slot.key, value: tag }, isValueOnly);
+        name = slot.key;
     } else {
-        tag = FILES.ocList[character];
-        info = formatOriginalCharacterInfo({ key: character, value: tag }, isValueOnly);
-        name = character;
+        tag = FILES.characterList?.[slot.key] || '';
+        thumb = await decodeThumb(slot.key);
+        info = formatCharacterInfo(index, isValueOnly, { key: slot.key, value: tag });
+        name = isValueOnly ? (tag || slot.key) : slot.key;
     }
-    const weight = globalThis.characterList.getTextValue(index);
-    return { tag, thumb: null, info, weight, name };
+
+    const { tag: parsedTag, neg_tags } = splitTagNegativePrompt(String(tag || ''));
+    const tagAssist = isOc
+        ? { tas: '', info }
+        : getTagAssist(parsedTag, globalThis.generate?.tag_assist?.getValue?.(), FILES, index, info);
+    const tas = tagAssist.tas ? `${tagAssist.tas}, ` : '';
+    const finalTag = isOc
+        ? parsedTag
+        : parsedTag.replaceAll('\\', '\\\\').replaceAll('(', String.raw`\(`).replaceAll(')', String.raw`\)`);
+    return {
+        tag: finalTag,
+        tag_assist: isOc ? '' : tas,
+        thumb,
+        info: tagAssist.info,
+        weight,
+        characterName: name,
+        neg_tags,
+        isOc,
+    };
 }
 
 export function getRandomIndex(seed, listLength) {
@@ -362,6 +361,19 @@ function favoriteNameSet() {
         }
     }
     return names;
+}
+
+export function pickRandomOcEntry(seed, mode) {
+    const entries = Object.entries(globalThis.cachedFiles?.ocList || {});
+    let pool = entries;
+    if (mode === 'fav') {
+        const favorites = favoriteNameSet();
+        pool = entries.filter(([name]) => favorites.has(String(name ?? '').trim().toLowerCase()));
+    }
+    if (pool.length === 0) {
+        return null;
+    }
+    return pool[getRandomIndex(seed, pool.length)];
 }
 
 export function pickRandomCharacterEntry(entries, seed, mode) {
@@ -480,17 +492,18 @@ async function getCharacters(seedOverride = null) {
     let negativeTags = '';
     let character_name_for_image_prefix = '';
 
-    const characterSlots = await Promise.all([0, 1, 2, 3].map((index) => createCharacters(index, seeds)));
-    for(let index=0; index < characterSlots.length; index++) {
-        let {tag, tag_assist, thumb, info, weight, characterName, neg_tags} = characterSlots[index];
+    const selected = globalThis.characterSlots?.getNormal?.() || [];
+    const characterSlots = await Promise.all(selected.map((slot, index) => resolveCharacterSlot(slot, index, seeds[index] ?? seeds[0], 'normal')));
+    for (const slot of characterSlots) {
+        let {tag, tag_assist, thumb, info, weight, characterName, neg_tags, isOc} = slot;
         let seperate = ', ';
         // Should not happen
-        if(tag.startsWith('✨ ')) {            
-            tag = tag.replace('✨ ', '');
+        if(tag.startsWith('✨')) {            
+            tag = tag.replace('✨', '');
             console.log('remove fav mark ✨ for', tag);
         }
 
-        if (index === 3) {            
+        if (isOc) {            
             if(tag.endsWith('.')) {
                 seperate = ' ';
             } else if (tag.endsWith('\n')) {
@@ -545,14 +558,16 @@ function appendPromptGroups(groups) {
 
 // eslint-disable-next-line sonarjs/cognitive-complexity
 function appendPrompts(characters, views, ai, BOP, BOC, EOC, EOP) {
-    const commonColor = (globalThis.globalSettings.css_style==='dark')?'darkorange':'Sienna';
+    const commonColor = getPromptTextColor('common')
+        || ((globalThis.globalSettings.css_style==='dark')?'darkorange':'Sienna');
     const viewColor = (globalThis.globalSettings.css_style==='dark')?'BurlyWood':'Brown';
     const aiColor = (globalThis.globalSettings.css_style==='dark')?'hotpink':'Purple';
     const characterColor = (globalThis.globalSettings.css_style==='dark')?'DeepSkyBlue':'MidnightBlue';
-    const positiveColor = (globalThis.globalSettings.css_style==='dark')?'LawnGreen':'SeaGreen';
+    const positiveColor = getPromptTextColor('positive')
+        || ((globalThis.globalSettings.css_style==='dark')?'LawnGreen':'SeaGreen');
 
-    let common = globalThis.prompt.common.getValue();
-    let positive = globalThis.prompt.positive.getValue();
+    let common = readPromptSerialized(globalThis.prompt.common, 'common');
+    let positive = readPromptSerialized(globalThis.prompt.positive, 'positive');
     let aiPrompt = ai;
 
     aiPrompt = aiPrompt.trim();
@@ -596,64 +611,62 @@ function getPrompts(characters, views, ai='', apiInterface = 'None', loop=-1, se
     const {BOP, BOC, EOC, EOP} = getCustomJSON(loop, seed);
     const {tmpPositivePrompt, tmpPositivePromptColored} = appendPrompts(characters, views, ai, BOP, BOC, EOC, EOP); 
 
-    const exclude = globalThis.prompt.exclude.getValue();
+    const exclude = readPromptSerialized(globalThis.prompt.exclude);
     const {positivePrompt, positivePromptColored} = filterPrompts(tmpPositivePrompt, tmpPositivePromptColored, exclude);
     const loraPromot = getLoRAs(apiInterface);
     return {pos:positivePrompt, posc:positivePromptColored, lora:loraPromot}
 }
 
 // eslint-disable-next-line sonarjs/cognitive-complexity
-function previewCharacterBlock(list, indexes, ocIndexes) {
+function previewSlots(slots, side) {
     const files = globalThis.cachedFiles;
-    if (!list?.getKey || !files?.characterList) return '';
+    if (!files?.characterList) return '';
     const useAssist = Boolean(globalThis.generate?.tag_assist?.getValue?.());
     let character = '';
-    const keys = list.getKey();
-    for (const index of indexes) {
-        const key = keys[index];
-        if (!key || String(key).toLowerCase() === 'none' || characterRandomMode(key)) continue;
-        const weight = list.getTextValue(index);
-        if (ocIndexes.has(index)) {
-            const raw = String(files.ocList?.[key] || '');
+    for (const [index, slot] of (slots || []).entries()) {
+        if (!slot || slot.enabled === false || slot.type === 'random_all' || slot.type === 'random_fav' || slot.type === 'random_oc_all' || slot.type === 'random_oc_fav') continue;
+        const weight = slot.weight ?? 1;
+        if (slot.type === 'oc') {
+            const raw = ocSlotRawPrompt(slot, side);
             const { tag } = splitTagNegativePrompt(raw);
             let seperate = ', ';
             if (tag.endsWith('.')) seperate = ' ';
             else if (tag.endsWith('\n')) seperate = '';
             character = packWeight(character, tag, weight, seperate);
         } else {
-            const raw = String(files.characterList?.[key] || '');
+            const raw = String(files.characterList?.[slot.key] || '');
             const { tag: parsed } = splitTagNegativePrompt(raw);
             const tag = parsed.replaceAll('\\', '\\\\').replaceAll('(', String.raw`\(`).replaceAll(')', String.raw`\)`);
             let seperate = ', ';
             if (tag.endsWith(',')) seperate = ' ';
             character = packWeight(character, tag, weight, seperate);
             const assist = getTagAssist(parsed, useAssist, files, index, '');
-            if (assist.tas) character += assist.tas;
+            if (assist.tas) character += `${assist.tas}, `;
         }
     }
     return character;
 }
 
 function previewCharacterTags() {
-    return previewCharacterBlock(globalThis.characterList, [0, 1, 2, 3], new Set([3]));
+    return previewSlots(globalThis.characterSlots?.getNormal?.() || [], 'normal');
 }
 
 export function previewRegionalCharacters() {
+    const regional = globalThis.characterSlots?.getRegional?.() || { left: [], right: [] };
     return {
-        left: previewCharacterBlock(globalThis.characterListRegional, [0, 2], new Set([2])),
-        right: previewCharacterBlock(globalThis.characterListRegional, [1, 3], new Set([3]))
+        left: previewSlots(regional.left, 'left'),
+        right: previewSlots(regional.right, 'right'),
     };
 }
 
 // null means the slot is a random entry and was not rolled.
-export function readFixedCharacterTag(list, index, ocIndexes) {
+export function readFixedSlotTag(slot, side) {
+    if (!slot || slot.enabled === false) return '';
+    if (slot.type === 'random_all' || slot.type === 'random_fav' || slot.type === 'random_oc_all' || slot.type === 'random_oc_fav') return null;
     const files = globalThis.cachedFiles;
-    const key = list?.getKey?.()?.[index];
-    if (!key || String(key).toLowerCase() === 'none') return '';
-    if (characterRandomMode(key)) return null;
-    const raw = ocIndexes?.has?.(index)
-        ? String(files?.ocList?.[key] || '')
-        : String(files?.characterList?.[key] || '');
+    const raw = slot.type === 'oc'
+        ? ocSlotRawPrompt(slot, side)
+        : String(files?.characterList?.[slot.key] || '');
     return splitTagNegativePrompt(raw).tag;
 }
 
@@ -666,7 +679,7 @@ export function composePositivePreview() {
         }
         const seedValue = Number(globalThis.generate?.seed?.getValue?.());
         const seed = Number.isFinite(seedValue) && seedValue >= 0 ? seedValue : 0;
-        const views = globalThis.viewList?.getValue ? getViewTags(seed) : '';
+        const views = getViewTags(seed);
         const api = globalThis.generate?.api_interface?.getValue?.() || 'None';
         const { pos, lora } = getPrompts(previewCharacterTags(), views, '', api, -1, seed);
         return lora ? `${pos}\n${lora}` : pos;
@@ -682,7 +695,7 @@ export function composePositiveForAi() {
     try {
         const seedValue = Number(globalThis.generate?.seed?.getValue?.());
         const seed = Number.isFinite(seedValue) && seedValue >= 0 ? seedValue : 0;
-        const views = globalThis.viewList?.getValue ? getViewTags(seed) : '';
+        const views = getViewTags(seed);
         const api = globalThis.generate?.api_interface?.getValue?.() || 'None';
         return getPrompts(previewCharacterTags(), views, '', api, -1, seed).pos || '';
     } catch (error) {
@@ -699,7 +712,7 @@ export function getPreviewSeed() {
 export function getPreviewThemeColors() {
     const dark = globalThis.globalSettings?.css_style === 'dark';
     return {
-        negativeColor: dark ? 'red' : 'Crimson',
+        negativeColor: getPromptTextColor('negative') || (dark ? 'red' : 'Crimson'),
         brownColor: dark ? 'BurlyWood' : 'Brown',
         loraColor: dark ? 'AliceBlue' : 'DarkBlue',
     };
@@ -746,22 +759,34 @@ function appendBoundingPreviewSection(plainPositive) {
     return formatBoundingPreview(plainPositive, width, height);
 }
 
-// Sync dry-run of generate finalInfo colors. Random slots / wildcards / AI stay unresolved.
-export function composeFullPromptPreview() {
+// Dry-run of generate finalInfo colors. Random slots / wildcards / AI stay unresolved.
+// Applies alias→tag conversion when enabled (same as final generate join).
+export async function composeFullPromptPreview() {
     try {
         if (globalThis.globalSettings?.regional_condition) {
-            return composeRegionalFullPromptPreview();
+            return await composeRegionalFullPromptPreview(); // NOSONAR S4123 async import; keep await for try/catch
         }
 
         const seed = getPreviewSeed();
-        const views = globalThis.viewList?.getValue ? getViewTags(seed) : '';
+        const views = getViewTags(seed);
         const api = globalThis.generate?.api_interface?.getValue?.() || 'None';
-        const { pos, posc, lora } = getPrompts(previewCharacterTags(), views, '', api, -1, seed);
+        let { pos, posc, lora } = getPrompts(previewCharacterTags(), views, '', api, -1, seed);
         const { negativeColor, brownColor, loraColor } = getPreviewThemeColors();
-        const negative = globalThis.prompt?.negative?.getValue?.() || '';
+        let negative = readPromptSerialized(globalThis.prompt?.negative);
+
+        const posConverted = await canonicalizePromptPair(pos, posc);
+        pos = posConverted.plain;
+        posc = posConverted.colored;
+        const negConverted = await canonicalizeAliasesInPrompt(negative);
+        negative = negConverted.text;
+
         const plainPositive = lora ? `${pos || ''}\n${lora}` : (pos || '');
 
         let finalInfo = '';
+        finalInfo += formatAliasConvertFinalInfo([
+            ...posConverted.conversions,
+            ...negConverted.conversions,
+        ]);
         if (lora) {
             finalInfo += `LoRA:\n[color=${loraColor}]${lora}[/color]\n\n`;
         }
@@ -897,6 +922,10 @@ async function createPrompt(runSame, aiPromot, apiInterface, loop=-1, seedOverri
         pos = processRandomString(pos, expandSeed);
         posc = processRandomString(posc, expandSeed);
 
+        const aliasConverted = await canonicalizePromptPair(pos, posc);
+        pos = aliasConverted.plain;
+        posc = aliasConverted.colored;
+
         if(lora === ''){
             positivePrompt = pos;
         }
@@ -906,8 +935,13 @@ async function createPrompt(runSame, aiPromot, apiInterface, loop=-1, seedOverri
             finalInfo += `LoRA: [color=${loraColor}]${lora}[/color]\n`;
         }
         positivePromptColored = posc;
-        const mergedNegativePrompt = [globalThis.prompt.negative.getValue(), negative_tags].filter(Boolean).join(', ').trim();
-        negativePrompt = mergedNegativePrompt;
+        const mergedNegativePrompt = [readPromptSerialized(globalThis.prompt.negative), negative_tags].filter(Boolean).join(', ').trim();
+        const negConverted = await canonicalizeAliasesInPrompt(mergedNegativePrompt);
+        negativePrompt = negConverted.text;
+        finalInfo += formatAliasConvertFinalInfo([
+            ...aliasConverted.conversions,
+            ...negConverted.conversions,
+        ]);
         thumbImage = thumb;
         charactersName = characters;
         img_prefix = image_prefix;

@@ -30,7 +30,9 @@ const SCROLL_STEP = 18;
 // Local change: smaller preview box (was 872 / 384), keep in sync with .gallery-main-main in index_theme.css
 const GALLERY_MAIN_HEIGHT = 436;
 const GALLERY_COMPRESS_MIN = 160;
-const FULL_WIDTH_CSS_MAX = GALLERY_MAIN_HEIGHT + 84;
+// 84px was gallery chrome + the top character list. That row is collapsed.
+const CHARACTER_LIST_ROW = 42;
+const FULL_WIDTH_CSS_MAX = GALLERY_MAIN_HEIGHT + 84 - CHARACTER_LIST_ROW;
 const SPLIT_MIN_HEIGHT = 196;
 
 const PANEL_IDS = [
@@ -68,6 +70,17 @@ const INTERACTIVE_SELECTOR = [
     'a',
     'label',
     '[contenteditable="true"]',
+    '[data-layout-no-empty-drag]',
+    '.prompt-view-tags-host',
+    '.prompt-view-tags-bar',
+    '.prompt-view-tags-chips',
+    '.prompt-view-tag-chip',
+    '.prompt-character-row',
+    '.prompt-character-inline',
+    '.prompt-character-side',
+    '.prompt-pinned-tags',
+    '.prompt-pinned-tags-chips',
+    '.prompt-pinned-tag-chip',
     '[class*="myButton-"]',
     '[class*="mydropdown-"]',
     '[class*="myCheckbox-"]',
@@ -1217,7 +1230,7 @@ function bindHostDrag(host) {
     bar.addEventListener('pointerdown', (event) => {
         const armed = isDragArmed(host);
         const onCollapse = event.target.closest('.layout-tab-collapse');
-        const onEnable = event.target.closest('.layout-tab-enable, .layout-tab-view-toggle');
+        const onEnable = event.target.closest('.layout-tab-enable');
         if (onEnable) {
             noteHintGesture(host);
             return;
@@ -1352,9 +1365,10 @@ function galleryChromeHeight() {
 function getFullWidthMinCap() {
     const full = getFullWidthColumn();
     const character = getPanel(CHARACTER_ID);
-    const charHeight = character && full?.contains(character)
+    const collapsed = character?.classList?.contains('is-slot-collapsed');
+    const charHeight = !collapsed && character && full?.contains(character)
         ? Math.ceil(character.getBoundingClientRect().height)
-        : 40;
+        : 0;
     const pad = full ? Number.parseFloat(globalThis.getComputedStyle(full).paddingBottom) || 0 : 10;
     if (isGalleryInFullWidth() && !isGalleryMainCollapsed()) {
         return Math.ceil(charHeight + GALLERY_COMPRESS_MIN + galleryChromeHeight() + pad);

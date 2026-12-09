@@ -13,10 +13,11 @@ import { compareAndMergeFavoriteLists } from './components/favoriteCharacters.js
 import { changeFontSize } from './components/myTextbox.js';
 import { set_prompt_textBox_Heights } from './components/componentsManager.js';
 import { applySavedLayout } from './uiLayout.js';
-import { refreshPromptViewToggles, refreshTabLabelHints } from './uiLayoutTabs.js';
+import { refreshTabLabelHints } from './uiLayoutTabs.js';
 import { DIFFUSION_DTYPE, FORGE_UNET_STORAGE_AUTOMATIC, SAMPLER_COMFYUI, SAMPLER_WEBUI, SCHEDULER_COMFYUI, SCHEDULER_WEBUI } from '../types.js';
 import { FORGE_FP16_PLUGIN_URL, isFp16CastDtype, visibleDiffusionDtype, visibleForgeStorageDtype } from '../main/sageFp16Switch.js';
 import { cancelAutoRetry, isAutoRetryRunning } from './tools/autoRetry.js';
+import { reconcileCharacterSlots } from './prompt/characterSlots.js';
 
 export async function callback_mySettingList(index, selectedValue) {    
     if(!globalThis.initialized)
@@ -40,6 +41,7 @@ export async function callback_mySettingList(index, selectedValue) {
         globalSettings = await globalThis.api.loadSettingFile(value);
     }    
     globalThis.globalSettings = structuredClone(globalSettings);
+    reconcileCharacterSlots(globalThis.globalSettings);
     if (inheritedAi) globalThis.aiPrompt?.applyInheritSnapshot?.(inheritedAi);
 
     doSwap(globalThis.globalSettings.rightToleft);    
@@ -113,7 +115,8 @@ export async function callback_mySettingList(index, selectedValue) {
     flushSlots();    
 
     callback_ptompt_textbox_fontsize(globalThis.globalSettings.ptompt_textbox_fontsize);
-    callback_ptompt_textbox_autoresize(globalThis.globalSettings.ptompt_textbox_autoresize);    
+    callback_ptompt_textbox_autoresize(globalThis.globalSettings.ptompt_textbox_autoresize);
+    callback_ptompt_textbox_alias_convert(Boolean(globalThis.globalSettings.ptompt_textbox_alias_convert));
 
     // Done
     globalThis.initialized = true;
@@ -251,7 +254,6 @@ export async function callback_api_model_type(index, selectedValue) {
         globalThis.dropdownList.model.updateDefaults(SETTINGS.api_model_file_select);
 
         globalThis.generate.regionalCondition.setEnable(true);
-        globalThis.generate.regionalCondition_dummy.setEnable(true);
 
         globalThis.generate.refiner.setEnable(true);
         globalThis.generate.refiner_dummy.setEnable(true);
@@ -333,55 +335,36 @@ export async function callback_api_interface(index, selectedValue){
     globalThis.generate.generate_hires?.syncFromGallery?.();
 }
 
-export async function callback_myCharacterList_updateThumb(){
-    if(globalThis.globalSettings.regional_condition) {
-        const L = globalThis.characterListRegional.getKey()[0];
-        const R = globalThis.characterListRegional.getKey()[1];
+let characterThumbEpoch = 0;
 
-        const iL = await decodeThumb(L);
-        const iR = await decodeThumb(R);
-        const imgData = [];
-
-        if (iR !== null) imgData.push(iR);
-        if (iL !== null) imgData.push(iL);                
-
-        globalThis.thumbGallery.update(imgData);
-
-        globalThis.globalSettings.character_left = L;
-        globalThis.globalSettings.character_right = R;
-    } else {
-        const c1 = globalThis.characterList.getKey()[0];
-        const c2 = globalThis.characterList.getKey()[1];
-        const c3 = globalThis.characterList.getKey()[2];
-
-        const i1 = await decodeThumb(c1);
-        const i2 = await decodeThumb(c2);
-        const i3 = await decodeThumb(c3);
-        const imgData = [];
-
-        if (i3 !== null) imgData.push(i3);
-        if (i2 !== null) imgData.push(i2);
-        if (i1 !== null) imgData.push(i1);
-
-        globalThis.thumbGallery.update(imgData);
-
-        globalThis.globalSettings.character1 = c1;
-        globalThis.globalSettings.character2 = c2;
-        globalThis.globalSettings.character3 = c3;
+export async function refreshCharacterThumbs() {
+    const gallery = globalThis.thumbGallery;
+    if (typeof gallery?.update !== 'function') {
+        return;
     }
+    const epoch = ++characterThumbEpoch;
+    const slots = globalThis.characterSlots?.catalogSlotsInOrder?.() || [];
+    const imgData = [];
+    for (const slot of slots) {
+        const image = await decodeThumb(slot.key);
+        if (epoch !== characterThumbEpoch) {
+            return;
+        }
+        if (image) {
+            imgData.push(image);
+        }
+    }
+    if (epoch !== characterThumbEpoch) {
+        return;
+    }
+    gallery.update(imgData);
 }
 
-export function callback_myViewList_Update(){
-    const v1 = globalThis.viewList.getValue()[0];
-    const v2 = globalThis.viewList.getValue()[1];
-    const v3 = globalThis.viewList.getValue()[2];
-    const v4 = globalThis.viewList.getValue()[3];
+globalThis.refreshCharacterThumbs = refreshCharacterThumbs;
 
-    globalThis.globalSettings.view_angle = v1;
-    globalThis.globalSettings.view_camera = v2;
-    globalThis.globalSettings.view_background = v3;
-    globalThis.globalSettings.view_style = v4;
-    refreshPromptViewToggles();
+export async function callback_myCharacterList_updateThumb(){
+    await refreshCharacterThumbs();
+    globalThis.characterChipBar?.refresh?.();
 }
 
 export async function callback_generate_start(runType='normal', dataPack=null){    
@@ -479,7 +462,7 @@ export async function callback_generate_cancel() {
     await cancelBackendIfNeeded();
 }
 
-export function callback_regional_condition(trigger, dummy = false) {
+export function callback_regional_condition(trigger) {
     const SETTINGS = globalThis.globalSettings;
     const FILES = globalThis.cachedFiles;
     const LANG = FILES.language[SETTINGS.language];
@@ -490,11 +473,6 @@ export function callback_regional_condition(trigger, dummy = false) {
         globalThis.custom_message.regional_forge_neo = true;
     }
 
-    if (dummy) {
-        globalThis.generate.regionalCondition.setValue(globalThis.generate.regionalCondition_dummy.getValue());
-    } else {
-        globalThis.generate.regionalCondition_dummy.setValue(globalThis.generate.regionalCondition.getValue());
-    }
     globalThis.globalSettings.regional_condition = trigger;
 
     const dropdown1 = document.querySelector('.dropdown-character');
@@ -519,6 +497,8 @@ export function callback_regional_condition(trigger, dummy = false) {
         globalThis.prompt.positive.setTitle(LANG.api_prompt);
     }
     syncBoundingWithRegional(trigger);
+    globalThis.viewTagBar?.syncCharacters?.();
+    globalThis.characterChipBar?.refresh?.();
 }
 
 function syncBoundingWithRegional(regionalOn) {
@@ -698,25 +678,12 @@ async function update_thumb_select(value) {
     const LANG = FILES.language[SETTINGS.language];
     globalThis.cachedFiles.characterListArray = Object.entries(FILES.characterList);    
 
-    // Character and OC List
     globalThis.characterList = myCharacterList('dropdown-character', FILES.characterList, FILES.ocList);
     globalThis.characterListRegional = myRegionalCharacterList('dropdown-character-regional', FILES.characterList, FILES.ocList);
-        
-    // Character List
     setDropdownLanguage('dropdown-character', [LANG.character1, LANG.character2, LANG.character3, LANG.original_character]);
-    globalThis.characterList.setValueOnly(globalThis.globalSettings.language === 'en-US');
-    globalThis.characterList.updateDefaults(SETTINGS.character1, SETTINGS.character2, SETTINGS.character3, 'None');
-    globalThis.characterList.setTextValue(0, SETTINGS.weights4dropdownlist[4]);
-    globalThis.characterList.setTextValue(1, SETTINGS.weights4dropdownlist[5]);
-    globalThis.characterList.setTextValue(2, SETTINGS.weights4dropdownlist[6]);
-    
-
-    // Regional Condition
     setDropdownLanguage('dropdown-character-regional', [LANG.regional_character_left, LANG.regional_character_right, LANG.regional_origina_character_left, LANG.regional_origina_character_right]);
-    globalThis.characterListRegional.setValueOnly(globalThis.globalSettings.language === 'en-US');
-    globalThis.characterListRegional.updateDefaults(SETTINGS.character_left, SETTINGS.character_right, 'None', 'None');
-    globalThis.characterListRegional.setTextValue(0, SETTINGS.weights4dropdownlist[7]);
-    globalThis.characterListRegional.setTextValue(1, SETTINGS.weights4dropdownlist[8]);
+    globalThis.characterChipBar?.refresh?.();
+    void refreshCharacterThumbs();
 
     console.log('Thumbnail files loaded successfully.', FILES.characterListArray.length, 'characters available.');
 }
@@ -736,6 +703,12 @@ export function callback_ptompt_textbox_autoresize(value) {
         // set to manual hight
         set_prompt_textBox_Heights();
     }
+}
+
+export function callback_ptompt_textbox_alias_convert(value) {
+    globalThis.globalSettings.ptompt_textbox_alias_convert = Boolean(value);
+    // Refresh pinned/hovered full-prompt preview so Alias Convert shows immediately.
+    globalThis.prompt?.fullPreview?.refresh?.();
 }
 
 export function callback_ptompt_textbox_fontsize(value) { 

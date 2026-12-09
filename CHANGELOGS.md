@@ -1,3 +1,38 @@
+2026.12.06 v2.13.3      
+Add, Drag image from `Gallery` to `Explorer/Finder` now supports generate timestamp and seed        
+Add, `Character` / `View Tag` mirror in Gallery for quick editing, synced with Prompt        
+
+
+2026.12.05 v2.13.2      
+Add, Chip Prompt edit panel: Enable toggle               
+Add, Character chips next to View Tags (max 4; regional each side max 2, at most one OC)      
+Add, One `+ Tag` entry: Characters / View Tags; favorites-only switch; selected/max and slot-full hint on the same row      
+Add, Right-click a View Tag or Character chip to open the matching `+ Tag` picker and replace it in place; closing without a selection keeps it unchanged      
+Add, OC chip editor shows the full prompt, editable with tag autocomplete; applies to this slot only, not saved to the OC list      
+Change, Hold a character chip star for 3 seconds to add/remove a favorite; the list star stays one click      
+Change, Character catalog is sorted A–Z when loaded; OC list stays unsorted, the letter bar filters, and custom OC stays on top after a filter      
+Change, Tag autocomplete categories use the color labels; English mode hides the zh-CN translation      
+Change, OC character saved in settings      
+Change, Update remote Danbooru/E621 tags to 2026-10-01        
+Change, Update tags zh-CN translation         
+Remove, Settings hotkeys that add/remove the current character favorite; those keys in old settings files are ignored      
+
+
+2026.12.03 v2.13.1      
+Add, Chip Prompt: pin tags from `Common` / `Positive` as colored chips (top/bottom dock, drag reorder, edit weight/text, `Shift+Enter` or `right-click` extract; generate joins chips + textarea)      
+Add, View Tag edit panel: change tag, enable toggle, weight slider; fix empty-area layout drag / alignment      
+Add, Shared Prompt Tag color settings        
+Add, Alias to Tag auto convert trigger       
+Bugs fix       
+
+
+
+2026.12.02 v2.13.0      
+Replace the four View dropdowns with a multi-select View Tag Bar (chips, search/category picker, per-tag weight, drag reorder)      
+Add custom categories / catalog tags / colors in settings (`view_tags_user`); Random for every category; list aliases + chip hover translation #109       
+Migrate legacy `view_*` selections into `view_tag_items`; custom catalog stored in `settings/view_tags/view_tags_user.json` (shared, auto-created, not per profile)      
+
+
 2026.11.16 v2.12.3      
 Add `Send Tags` in `Image Info` now supports Moss Image bounding JSON import to `Bounding`       
 Bugs fix #107 #108       

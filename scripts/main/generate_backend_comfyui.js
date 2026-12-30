@@ -233,6 +233,15 @@ function slotEntryToLora(slot) {
   }
 }
 
+// UQ: the name as ComfyUI lists it. Its lists use the computer's own separator (Windows: Style\\a.safetensors) and
+// LoadLoraModel takes only an exact match, while a prompt tag may be written with "/". A LoRA not in SAA's list (made
+// when it starts) gets the separator of this computer
+function comfyLoraFile(name) {
+  const key = normalizeLoraName(name);
+  const listed = (getLoRAList('ComfyUI') || []).find((n) => normalizeLoraName(n) === key);
+  return listed ?? (process.platform === 'win32' ? key.replaceAll('/', '\\') : key);
+}
+
 function buildLoraAllowSet() {
   const list = getLoRAList('ComfyUI') || [];
   return new Set(list.map((n) => normalizeLoraName(n)).filter((n) => n && n !== 'None'));
@@ -363,7 +372,7 @@ function buildLoraGroupInputs(socketKey, sourceLink, rows) {
 
 function strengthRows(appliedLoras, strengthKey) {
   return appliedLoras
-    .map((l) => ({ name: l.name, strength: Number(l[strengthKey]) }))
+    .map((l) => ({ name: comfyLoraFile(l.name), strength: Number(l[strengthKey]) }))
     .filter((row) => row.strength !== 0);
 }
 

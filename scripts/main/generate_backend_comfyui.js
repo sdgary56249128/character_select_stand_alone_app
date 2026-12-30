@@ -6,6 +6,19 @@ import { WORKFLOW, WORKFLOW_REGIONAL, WORKFLOW_CONTROLNET,
   WORKFLOW_MIRA_ITU, WORKFLOW_UNET, WORKFLOW_REIONAL_UNET,
   WORKFLOW_MIRA_ITU_UNET, WORKFLOW_MIRA_ITU_UNET_PREBAKE, WORKFLOW_HIRES_I2I, VAE_LOADER} from './comfyui_workflow.js';
 import { applySageFp16Switch, applyOverrideVae, diffusionLoaderDtype } from './sageFp16Switch.js';
+import { getLoRAList } from './modelList.js';
+import {
+  applyImageSRHifix,
+  isImageSRActive,
+  resolveImageSRMode,
+  COMFY_IMAGESR_NODE_CLASSES,
+  COMFY_IMAGESR_PLUGIN_URL,
+  CHECKPOINT_HIFIX_IMAGESR_PROFILE,
+  UNET_HIFIX_IMAGESR_PROFILE,
+  HIRES_FROM_IMAGE_IMAGESR_PROFILE,
+  REGIONAL_HIFIX_IMAGESR_PROFILE,
+  REGIONAL_UNET_HIFIX_IMAGESR_PROFILE,
+} from './kandinskyImageSR.js';
 
 const CAT = '[ComfyUI]';
 const TIMEOUT = 5000; // 5 seconds timeout for backend response
@@ -129,6 +142,594 @@ function pruneWorkflowNodes(workflow, ids) {
   }
 }
 
+function imageSRProfileWithSkip(profile, skipColorTransfer, adetailer) {
+  return {
+    ...profile,
+    skipColorTransfer: skipColorTransfer && !hasActiveADetailer(adetailer),
+  };
+}
+
+function normalizeLoraName(name) {
+  return String(name || '').replaceAll('\\', '/');
+}
+
+function stripLoraTags(text) {
+  return String(text ?? '').replace(/<lora:[^>\n]*>/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); // NOSONAR S8786
+}
+
+function parseLoraTag(tag) {
+  const inner = String(tag || '').slice(1, -1);
+  if (!inner.startsWith('lora:') || inner === 'lora:') {
+    return null;
+  }
+  const parts = inner.slice(5).split(':');
+  const name = parts[0];
+  if (!name) {
+    return null;
+  }
+  const values = [1.0, 1.0, 1.0, 1.0];
+  try {
+    if (parts.length > 1) {
+      const floatVals = parts.slice(1).map(Number);
+      if (floatVals.some((v) => Number.isNaN(v))) {
+        return null;
+      }
+      const paramCount = floatVals.length;
+      if (paramCount === 2) {
+        values[0] = floatVals[0];
+        values[1] = floatVals[1];
+        values[2] = floatVals[0];
+        values[3] = floatVals[1];
+      } else {
+        for (let i = 0; i < Math.min(4, paramCount); i++) {
+          values[i] = floatVals[i];
+        }
+      }
+    }
+    return { name, s1: values[0], c1: values[1], s2: values[2], c2: values[3] };
+  } catch {
+    return null;
+  }
+}
+
+function extractLoraTags(text) {
+  const matches = String(text ?? '').match(/<lora:[^>\n]*>/g) || []; // NOSONAR S8786
+  const out = [];
+  for (const tag of matches) {
+    const parsed = parseLoraTag(tag);
+    if (parsed) {
+      out.push(parsed);
+    }
+  }
+  return out;
+}
+
+function slotEntryToLora(slot) {
+  if (!Array.isArray(slot) || slot.length < 4) {
+    return null;
+  }
+  const [loraName, modelStrength, clipStrength, enableMode] = slot;
+  if (!loraName || enableMode === 'OFF') {
+    return null;
+  }
+  const m = Number(modelStrength);
+  const c = Number(clipStrength);
+  if (Number.isNaN(m) || Number.isNaN(c)) {
+    return null;
+  }
+  // Model strength 0 → ignore clip and skip this LoRA
+  if (m === 0) {
+    return null;
+  }
+  switch (enableMode) {
+    case 'ALL':
+      return { name: loraName, s1: m, c1: c, s2: m, c2: c };
+    case 'Base':
+      return { name: loraName, s1: m, c1: c, s2: 0, c2: 0 };
+    case 'HiFix':
+      return { name: loraName, s1: 0, c1: 0, s2: m, c2: c };
+    default:
+      return null;
+  }
+}
+
+function buildLoraAllowSet() {
+  const list = getLoRAList('ComfyUI') || [];
+  return new Set(list.map((n) => normalizeLoraName(n)).filter((n) => n && n !== 'None'));
+}
+
+function sanitizeLoraEntry(entry) {
+  if (!entry) {
+    return null;
+  }
+  // Per stage: model 0 → force clip 0; both model stages 0 → drop
+  if (entry.s1 === 0) {
+    entry.c1 = 0;
+  }
+  if (entry.s2 === 0) {
+    entry.c2 = 0;
+  }
+  if (entry.s1 === 0 && entry.s2 === 0) {
+    return null;
+  }
+  return entry;
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity
+function resolveAppliedLoras(positiveText, loraSlots) {
+  const allow = buildLoraAllowSet();
+  const slotLoras = [];
+  // Names claimed by any slot row (including OFF) win over prompt tags.
+  const slotClaimedNames = new Set();
+
+  if (Array.isArray(loraSlots)) {
+    for (const slot of loraSlots) {
+      if (!Array.isArray(slot) || slot.length < 4 || !slot[0]) {
+        continue;
+      }
+      const key = normalizeLoraName(slot[0]);
+      if (!key) {
+        continue;
+      }
+      slotClaimedNames.add(key);
+      const entry = sanitizeLoraEntry(slotEntryToLora(slot));
+      if (!entry || !allow.has(key)) {
+        continue;
+      }
+      if (!slotLoras.some((l) => normalizeLoraName(l.name) === key)) {
+        slotLoras.push(entry);
+      }
+    }
+  }
+
+  const promptLoras = [];
+  const promptNames = new Set();
+  for (const raw of extractLoraTags(positiveText)) {
+    const entry = sanitizeLoraEntry(raw);
+    if (!entry) {
+      continue;
+    }
+    const key = normalizeLoraName(entry.name);
+    // UQ: not checked against SAA's own list (made when it starts): a LoRA downloaded since was left out without a
+    // word. ComfyUI knows its files and says so when one is missing
+    if (slotClaimedNames.has(key) || promptNames.has(key)) {
+      continue;
+    }
+    promptNames.add(key);
+    promptLoras.push(entry);
+  }
+
+  return [...slotLoras, ...promptLoras];
+}
+
+function formatLoraTag(entry) {
+  const name = entry.name;
+  if (entry.s1 === entry.s2 && entry.c1 === entry.c2) {
+    return `<lora:${name}:${entry.s1}:${entry.c1}>`;
+  }
+  return `<lora:${name}:${entry.s1}:${entry.c1}:${entry.s2}:${entry.c2}>`;
+}
+
+function getMaxNodeId(workflow) {
+  let max = 0;
+  for (const id of Object.keys(workflow)) {
+    const n = Number(id);
+    if (Number.isFinite(n) && n > max) {
+      max = n;
+    }
+  }
+  return max;
+}
+
+function collectLinkConsumers(workflow, nodeId) {
+  const consumers = { 0: [], 1: [], 2: [], 3: [], 4: [] };
+  const id = String(nodeId);
+  for (const [cid, node] of Object.entries(workflow)) {
+    const inputs = node?.inputs;
+    if (!inputs) {
+      continue;
+    }
+    for (const [key, val] of Object.entries(inputs)) {
+      if (Array.isArray(val) && val.length >= 2 && String(val[0]) === id) {
+        const slot = Number(val[1]);
+        if (consumers[slot]) {
+          consumers[slot].push({ id: cid, key });
+        }
+      }
+    }
+  }
+  return consumers;
+}
+
+function retargetConsumers(workflow, consumers, link) {
+  for (const { id, key } of consumers) {
+    if (workflow[id]?.inputs) {
+      workflow[id].inputs[key] = Array.isArray(link) ? [...link] : link;
+    }
+  }
+}
+
+function buildLoraGroupInputs(socketKey, sourceLink, rows) {
+  const inputs = {
+    [socketKey]: Array.isArray(sourceLink) ? [...sourceLink] : sourceLink
+  };
+  rows.forEach((row, i) => {
+    inputs[`loras.${i}.lora_name`] = row.name;
+    inputs[`loras.${i}.strength`] = row.strength;
+    inputs[`loras.${i}.enabled`] = true;
+  });
+  return inputs;
+}
+
+function strengthRows(appliedLoras, strengthKey) {
+  return appliedLoras
+    .map((l) => ({ name: l.name, strength: Number(l[strengthKey]) }))
+    .filter((row) => row.strength !== 0);
+}
+
+function rowsEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].name !== b[i].name || a[i].strength !== b[i].strength) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function allocNodeId(idRef) {
+  idRef.current += 1;
+  return String(idRef.current);
+}
+
+function linkEquals(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 2 || b.length < 2) {
+    return false;
+  }
+  return String(a[0]) === String(b[0]) && Number(a[1]) === Number(b[1]);
+}
+
+function isHiresSamplerNode(nodeId, node) {
+  // Template ids: checkpoint/regional hires = 20, UNET hires = 61
+  if (nodeId !== '20' && nodeId !== '61') {
+    return false;
+  }
+  return node?.class_type === 'KSampler' || node?.class_type === 'KSamplerAdvanced';
+}
+
+function retargetClipEncodersUsingSource(workflow, clipSource, clipLink) {
+  if (!clipSource || !clipLink) {
+    return;
+  }
+  for (const node of Object.values(workflow)) {
+    if (node?.inputs?.clip === undefined) {
+      continue;
+    }
+    if (node.class_type !== 'CLIPTextEncode' && node.class_type !== 'CLIPTextEncodeSDXL') {
+      continue;
+    }
+    if (linkEquals(node.inputs.clip, clipSource)) {
+      node.inputs.clip = Array.isArray(clipLink) ? [...clipLink] : clipLink;
+    }
+  }
+}
+
+function wireHiresSamplerModels(workflow, loraNodeId, hiresModelLink, baseModelLink, hiresRows, baseRows) {
+  let preferred = null;
+  if (hiresRows.length > 0) {
+    preferred = hiresModelLink;
+  } else if (baseRows.length > 0) {
+    preferred = baseModelLink;
+  }
+  if (!preferred || !Array.isArray(preferred)) {
+    return;
+  }
+
+  for (const id of Object.keys(workflow)) {
+    const node = workflow[id];
+    if (!isHiresSamplerNode(id, node) || !node.inputs?.model) {
+      continue;
+    }
+    const model = node.inputs.model;
+    // Already on this LoRA scaffold (any output), or UNET hires still on the raw loader
+    // that never went through LoRAfromText (common for node 61 → 51).
+    const fromThisLora = Array.isArray(model) && String(model[0]) === String(loraNodeId);
+    const fromRawUnet = id === '61' && Array.isArray(model) && (
+      String(model[0]) === '51' || String(model[0]) === '4'
+    );
+    if (fromThisLora || fromRawUnet) {
+      node.inputs.model = [...preferred];
+    }
+  }
+}
+
+function resolveEncodeTextLink(workflow, conditioningLink, fallback) {
+  if (Array.isArray(conditioningLink) && conditioningLink.length >= 2) {
+    const encodeNode = workflow[String(conditioningLink[0])];
+    const text = encodeNode?.inputs?.text;
+    if (typeof text === 'string' || Array.isArray(text)) {
+      return Array.isArray(text) ? [...text] : text;
+    }
+  }
+  return Array.isArray(fallback) ? [...fallback] : fallback;
+}
+
+function wireHiresSamplerClipEncodes(workflow, idRef, clipHiresLink, textFallback) {
+  if (!clipHiresLink || !Array.isArray(clipHiresLink)) {
+    return;
+  }
+
+  let sharedPosId = null;
+  let sharedNegId = null;
+
+  for (const id of Object.keys(workflow)) {
+    const node = workflow[id];
+    if (!isHiresSamplerNode(id, node) || !node.inputs) {
+      continue;
+    }
+
+    const posText = resolveEncodeTextLink(workflow, node.inputs.positive, textFallback || ['32', 0]);
+    const negText = resolveEncodeTextLink(workflow, node.inputs.negative, ['33', 0]);
+
+    if (!sharedPosId) {
+      sharedPosId = allocNodeId(idRef);
+      workflow[sharedPosId] = {
+        inputs: {
+          text: posText,
+          clip: [...clipHiresLink]
+        },
+        class_type: 'CLIPTextEncode',
+        _meta: { title: 'CLIP Text Encode (Prompt HiFix)' }
+      };
+    }
+    if (!sharedNegId) {
+      sharedNegId = allocNodeId(idRef);
+      workflow[sharedNegId] = {
+        inputs: {
+          text: negText,
+          clip: [...clipHiresLink]
+        },
+        class_type: 'CLIPTextEncode',
+        _meta: { title: 'CLIP Text Encode (Prompt HiFix)' }
+      };
+    }
+
+    node.inputs.positive = [sharedPosId, 0];
+    node.inputs.negative = [sharedNegId, 0];
+  }
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity
+function replaceLoraFromTextNode(workflow, nodeId, appliedLoras, idRef) {
+  const node = workflow[nodeId];
+  if (node?.class_type !== 'LoRAfromText') {
+    return;
+  }
+
+  const modelIn = node.inputs?.model;
+  const clipIn = node.inputs?.clip;
+  const textIn = node.inputs?.text;
+  const consumers = collectLinkConsumers(workflow, nodeId);
+
+  retargetConsumers(workflow, consumers[4], textIn);
+
+  const baseRows = strengthRows(appliedLoras, 's1');
+  const hiresRows = strengthRows(appliedLoras, 's2');
+  const clipRows = strengthRows(appliedLoras, 'c1');
+  const clipHiresRows = strengthRows(appliedLoras, 'c2');
+  const shareModel = rowsEqual(baseRows, hiresRows);
+  const shareClip = rowsEqual(clipRows, clipHiresRows);
+  // HiFix-only clip (c1=0, c2!=0) must not rewrite base encodes — dedicated HiFix encodes instead.
+  const needsHiresClipEncodes = clipHiresRows.length > 0 && !shareClip;
+
+  let baseModelLink = modelIn;
+  let hiresModelLink = modelIn;
+  let clipLink = clipIn;
+  let clipHiresLink = clipIn;
+
+  if (baseRows.length > 0) {
+    const id = allocNodeId(idRef);
+    workflow[id] = {
+      inputs: buildLoraGroupInputs('model', modelIn, baseRows),
+      class_type: 'LoadLoraModel',
+      _meta: { title: 'Load LoRA (Model)' }
+    };
+    baseModelLink = [id, 0];
+    if (shareModel) {
+      hiresModelLink = baseModelLink;
+    }
+  }
+
+  if (hiresRows.length > 0 && !shareModel) {
+    const id = allocNodeId(idRef);
+    workflow[id] = {
+      inputs: buildLoraGroupInputs('model', modelIn, hiresRows),
+      class_type: 'LoadLoraModel',
+      _meta: { title: 'Load LoRA (Model HiFix)' }
+    };
+    hiresModelLink = [id, 0];
+  }
+
+  if (clipRows.length > 0) {
+    const id = allocNodeId(idRef);
+    workflow[id] = {
+      inputs: buildLoraGroupInputs('clip', clipIn, clipRows),
+      class_type: 'LoadLoraTextEncoder',
+      _meta: { title: 'Load LoRA (Text Encoder)' }
+    };
+    clipLink = [id, 0];
+    if (shareClip) {
+      clipHiresLink = clipLink;
+    }
+  }
+
+  if (clipHiresRows.length > 0 && !shareClip) {
+    const id = allocNodeId(idRef);
+    workflow[id] = {
+      inputs: buildLoraGroupInputs('clip', clipIn, clipHiresRows),
+      class_type: 'LoadLoraTextEncoder',
+      _meta: { title: 'Load LoRA (Text Encoder HiFix)' }
+    };
+    clipHiresLink = [id, 0];
+  }
+
+  // Slot 0: base samplers stay on base stack; hires KSampler may also sit on slot 0
+  // after the no-refiner rewrite (20 → ["34", 0]) and must use the hires stack.
+  const baseOnlyConsumers = [];
+  const hiresFromSlot0 = [];
+  for (const consumer of consumers[0]) {
+    if (isHiresSamplerNode(consumer.id, workflow[consumer.id]) && hiresRows.length > 0) {
+      hiresFromSlot0.push(consumer);
+    } else {
+      baseOnlyConsumers.push(consumer);
+    }
+  }
+  retargetConsumers(workflow, baseOnlyConsumers, baseModelLink);
+  retargetConsumers(workflow, hiresFromSlot0, hiresModelLink);
+  retargetConsumers(workflow, consumers[1], clipLink);
+  retargetConsumers(workflow, consumers[2], hiresModelLink);
+  retargetConsumers(workflow, consumers[3], clipHiresLink);
+
+  // Base clip only: retarget encoders that used the scaffold clip source / slot 1.
+  // Do not apply HiFix-only clip to base encodes.
+  if (clipRows.length > 0) {
+    retargetClipEncodersUsingSource(workflow, clipIn, clipLink);
+  }
+
+  // UNET hires KSampler (61) often points at the raw UNET/Sage loader, not LoRAfromText.
+  wireHiresSamplerModels(workflow, nodeId, hiresModelLink, baseModelLink, hiresRows, baseRows);
+
+  // HiFix-only (or distinct hires) clip → dedicated CLIPTextEncode pair on hires KSampler.
+  if (needsHiresClipEncodes) {
+    wireHiresSamplerClipEncodes(workflow, idRef, clipHiresLink, textIn);
+  }
+
+  delete workflow[String(nodeId)];
+}
+
+function resolvePositiveForLora(generateData) {
+  if (generateData?.positive != null) {
+    return String(generateData.positive);
+  }
+  if (generateData?.positive_left != null || generateData?.positive_right != null) {
+    return `${generateData.positive_left || ''}\n${generateData.positive_right || ''}`;
+  }
+  return '';
+}
+
+function applyImageSaverLoraMetadata(workflow, strippedPositive, appliedLoras) {
+  const trailer = appliedLoras.map(formatLoraTag).join('\n');
+  const positive = trailer ? `${strippedPositive}\n${trailer}`.trim() : strippedPositive;
+  for (const node of Object.values(workflow)) {
+    if (node?.class_type === 'ImageSaverMira' || node?.class_type === 'ImageSaver') {
+      if (node.inputs) {
+        node.inputs.positive = positive;
+      }
+    }
+  }
+}
+
+function hasOutboundConsumers(workflow, nodeId) {
+  const id = String(nodeId);
+  for (const node of Object.values(workflow)) {
+    const inputs = node?.inputs;
+    if (!inputs) {
+      continue;
+    }
+    for (const val of Object.values(inputs)) {
+      if (Array.isArray(val) && val.length >= 2 && String(val[0]) === id) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPrunableLoraRelatedNode(node) {
+  if (!node?.class_type) {
+    return false;
+  }
+  if (node.class_type === 'LoadLoraModel' || node.class_type === 'LoadLoraTextEncoder') {
+    return true;
+  }
+  if (node.class_type === 'CLIPTextEncode' && node._meta?.title === 'CLIP Text Encode (Prompt HiFix)') {
+    return true;
+  }
+  // Leftover Mira scaffold if anything failed to replace it
+  if (node.class_type === 'LoRAfromText') {
+    return true;
+  }
+  return false;
+}
+
+function pruneOrphanLoraNodes(workflow) {
+  let removed;
+  do {
+    removed = false;
+    for (const id of Object.keys(workflow)) {
+      const node = workflow[id];
+      if (!isPrunableLoraRelatedNode(node)) {
+        continue;
+      }
+      if (!hasOutboundConsumers(workflow, id)) {
+        delete workflow[id];
+        removed = true;
+      }
+    }
+  } while (removed);
+}
+
+function limitLorasToHifixState(appliedLoras, hifixEnabled) {
+  if (hifixEnabled) {
+    return appliedLoras;
+  }
+  // HiFix off: drop hires strengths so HiFix-only stacks are never created.
+  return appliedLoras
+    .map((entry) => sanitizeLoraEntry({
+      name: entry.name,
+      s1: entry.s1,
+      c1: entry.c1,
+      s2: 0,
+      c2: 0
+    }))
+    .filter(Boolean);
+}
+
+function applyNativeLoraStacks(workflow, generateData = {}) {
+  if (!workflow) {
+    return workflow;
+  }
+
+  const positive = resolvePositiveForLora(generateData);
+  const hifixEnabled = Boolean(generateData.hifix?.enable);
+  const applied = limitLorasToHifixState(
+    resolveAppliedLoras(positive, generateData.lora),
+    hifixEnabled
+  );
+
+  for (const node of Object.values(workflow)) {
+    if (node?.class_type === 'TextBoxMira' && typeof node.inputs?.text === 'string') {
+      node.inputs.text = stripLoraTags(node.inputs.text);
+    }
+  }
+
+  const idRef = { current: getMaxNodeId(workflow) };
+  const loraNodeIds = Object.keys(workflow).filter((id) => workflow[id]?.class_type === 'LoRAfromText');
+  for (const id of loraNodeIds) {
+    replaceLoraFromTextNode(workflow, id, applied, idRef);
+  }
+
+  // ImageSR replace already cleared Image Saver prompt/model metadata — do not re-inject LoRA trailer.
+  if (resolveImageSRMode(generateData.hifix) !== 'imagesr_replace') {
+    applyImageSaverLoraMetadata(workflow, stripLoraTags(positive), applied);
+  }
+  // Drop unused HiFix LoRA / encode nodes (e.g. hifix pruned, IPA bypassed hires model).
+  pruneOrphanLoraNodes(workflow);
+  return workflow;
+}
+
 function hasActiveADetailer(adetailers) {
   return Array.isArray(adetailers) && adetailers.some((item) => item?.mask_filter_method !== 'Off');
 }
@@ -156,6 +757,46 @@ function extractPreviewImage(buf) {
         return buf;
     }
     return buf.length > 256 ? buf.subarray(8) : null;
+}
+
+function readComfyProgress(message) {
+  if (message?.type === 'progress') {
+    const value = Number(message.data?.value);
+    const max = Number(message.data?.max);
+    if (Number.isFinite(value) && Number.isFinite(max) && max > 0) {
+      return { value, max };
+    }
+    return null;
+  }
+  if (message?.type !== 'progress_state') {
+    return null;
+  }
+  const nodes = message.data?.nodes;
+  if (!nodes || typeof nodes !== 'object') {
+    return null;
+  }
+  let best = null;
+  for (const info of Object.values(nodes)) {
+    const value = Number(info?.value);
+    const max = Number(info?.max);
+    if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) {
+      continue;
+    }
+    const running = info?.state === 'running' || (value > 0 && value < max);
+    if (!best || (running && !best.running) || (running === best.running && max >= best.max && value >= best.value)) {
+      best = { value, max, running };
+    }
+  }
+  return best;
+}
+
+function emitComfyProgress(backend, message) {
+  const progress = readComfyProgress(message);
+  if (!progress) {
+    return;
+  }
+  backend.step += 1;
+  sendToRenderer(backend.uuid, 'updateProgress', progress.value, progress.max);
 }
 
 // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -919,7 +1560,7 @@ class ComfyUI {
   }
 
   cancelGenerate() {
-    const apiUrl = `http://${this.addr}/interrupt`;
+    const apiUrl = `http://${this.addr}/api/interrupt`;
     let request = net.request({
       method: 'POST',
       url: apiUrl,
@@ -1120,12 +1761,8 @@ class ComfyUI {
               }
               return;
             }
-          } else if(message.type === 'progress'){
-            this.step += 1;
-            const progress = message.data;
-            if(progress?.value && progress?.max){
-              sendToRenderer(this.uuid, `updateProgress`, progress.value, progress.max);
-            }                    
+          } else if (message.type === 'progress' || message.type === 'progress_state') {
+            emitComfyProgress(this, message);
           }
         } catch (handleErr) {
           console.error(CAT, 'WebSocket JSON handler error:', handleErr?.message || handleErr);
@@ -1218,9 +1855,9 @@ class ComfyUI {
 
     let apiUrl = '';
     if (/^https?:\/\//i.test(this.addr)) {
-      apiUrl = `${this.addr}/${this.urlPrefix}`;
+      apiUrl = `${this.addr}/api/${this.urlPrefix}`;
     } else {
-      apiUrl = `http://${this.addr}/${this.urlPrefix}`;
+      apiUrl = `http://${this.addr}/api/${this.urlPrefix}`;
     }
 
     return new Promise((resolve, reject) => {
@@ -1473,7 +2110,13 @@ class ComfyUI {
       pruneWorkflowNodes(workflow, [37, 39, 40, 41, 43, 44]);
     }
 
-    return workflow;
+    applyImageSRHifix(
+      workflow,
+      hifix,
+      imageSRProfileWithSkip(CHECKPOINT_HIFIX_IMAGESR_PROFILE, skipColorTransfer, adetailer)
+    );
+
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   createWorkflowUNet(generateData) {
@@ -1606,7 +2249,13 @@ class ComfyUI {
 
     workflow = applyADetailerUnet(workflow, adetailer, workflowInfo);
     applySageFp16Switch(workflow, '51', generateData?.forge_dtype);
-    return workflow;
+    const skipCt = hifix.enable && hifix.colorTransfer === 'None';
+    applyImageSRHifix(
+      workflow,
+      hifix,
+      imageSRProfileWithSkip(UNET_HIFIX_IMAGESR_PROFILE, skipCt, adetailer)
+    );
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -1824,7 +2473,13 @@ class ComfyUI {
       pruneWorkflowNodes(workflow, [37, 39, 40, 41, 43, 44, 54, 55, 56, 57]);
     }
 
-    return workflow;
+    applyImageSRHifix(
+      workflow,
+      hifix,
+      imageSRProfileWithSkip(REGIONAL_HIFIX_IMAGESR_PROFILE, skipColorTransfer, adetailer)
+    );
+
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -1998,7 +2653,13 @@ class ComfyUI {
       pruneWorkflowNodes(workflow, [28]);
     }
 
-    return workflow;
+    applyImageSRHifix(
+      workflow,
+      hifix,
+      imageSRProfileWithSkip(REGIONAL_UNET_HIFIX_IMAGESR_PROFILE, skipColorTransfer, adetailer)
+    );
+
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -2144,7 +2805,13 @@ class ComfyUI {
       workflow['28'].inputs.method = hifix.colorTransfer;
     }
 
-    return workflow;
+    applyImageSRHifix(
+      workflow,
+      hifix,
+      imageSRProfileWithSkip(HIRES_FROM_IMAGE_IMAGESR_PROFILE, skipColorTransfer, [])
+    );
+
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -2308,7 +2975,7 @@ class ComfyUI {
       applySageFp16Switch(workflow, '45', generateData?.forge_dtype);
     }
 
-    return workflow;
+    return applyNativeLoraStacks(workflow, generateData);
   }
 
   createWorkflowControlnet(generateData){
@@ -2906,7 +3573,7 @@ class ComfyUI {
         client_id: this.clientID
       };
       const body = JSON.stringify(requestBody);
-      const apiUrl = `http://${this.addr}/prompt`;
+      const apiUrl = `http://${this.addr}/api/prompt`;
 
       let request = net.request({
         method: 'POST',
@@ -3027,13 +3694,16 @@ async function runComfyUI(generateData) {
     backend.timeout = generateData.unet?.enable ? 15000 : TIMEOUT;
   } else if (generateData.hiresFromImage) {
     workflow = backend.createWorkflowHiresFromImage(generateData);
-    backend.timeout = generateData.unet?.enable ? 15000 : TIMEOUT;
+    backend.timeout = 15000;
   } else if (generateData.unet?.enable){
     workflow = backend.createWorkflowUNet(generateData);
     backend.timeout = 15000;
   } else {
     workflow = backend.createWorkflow(generateData);
     backend.timeout = TIMEOUT;
+  }
+  if (isImageSRActive(generateData.hifix)) {
+    backend.timeout = 15000;
   }
   workflow = applyOverrideVae(workflow, generateData?.forge_dtype);
   
@@ -3059,6 +3729,9 @@ async function runComfyUI_Regional(generateData) {
   } else {
     workflow = backend.createWorkflowRegional(generateData);
     backend.timeout = TIMEOUT;
+  }
+  if (isImageSRActive(generateData.hifix)) {
+    backend.timeout = 15000;
   }
   workflow = applyOverrideVae(workflow, generateData?.forge_dtype);
   
@@ -3233,6 +3906,90 @@ async function cancelAllComfyUI() {
       console.warn(CAT, 'Failed to cancel ComfyUI job:', error);
     }
   }));
+}
+
+/**
+ * Probe ComfyUI /object_info/{node_class}. Unknown nodes return HTTP 200 + {}.
+ * @returns {Promise<'present'|'missing'|'unreachable'>}
+ */
+function probeComfyObjectInfoNode(addr, nodeClass) {
+  return new Promise((resolve) => {
+    try {
+      const host = String(addr || '').replace(/^https?:\/\//i, '');
+      const apiUrl = `http://${host}/api/object_info/${encodeURIComponent(nodeClass)}`;
+      const req = net.request({ method: 'GET', url: apiUrl, timeout: TIMEOUT });
+      let body = '';
+      let settled = false;
+      const finish = (status) => {
+        if (settled) return;
+        settled = true;
+        resolve(status);
+      };
+
+      req.on('response', (response) => {
+        response.on('data', (chunk) => {
+          body += chunk;
+        });
+        response.on('end', () => {
+          if (response.statusCode !== 200) {
+            finish('unreachable');
+            return;
+          }
+          try {
+            const info = JSON.parse(body);
+            finish(info && typeof info === 'object' && nodeClass in info ? 'present' : 'missing');
+          } catch {
+            finish('unreachable');
+          }
+        });
+      });
+      req.on('error', () => finish('unreachable'));
+      req.on('timeout', () => {
+        try { req.destroy(); } catch { /* ignore */ }
+        finish('unreachable');
+      });
+      req.end();
+    } catch {
+      resolve('unreachable');
+    }
+  });
+}
+
+/**
+ * Ensure miraSubPack ImageSR nodes are registered on the ComfyUI backend.
+ * @param {string} addr
+ * @returns {Promise<{ ok: boolean, issues: Array<{ code: string, detail?: string }> }>}
+ */
+export async function validateComfyUIImageSRNodes(addr) {
+  if (!addr) {
+    return {
+      ok: false,
+      issues: [{ code: 'imagesr_validate_comfy_object_info_failed', detail: '(empty address)' }],
+    };
+  }
+  const missing = [];
+  for (const nodeClass of COMFY_IMAGESR_NODE_CLASSES) {
+    const status = await probeComfyObjectInfoNode(addr, nodeClass);
+    if (status === 'unreachable') {
+      return {
+        ok: false,
+        issues: [{ code: 'imagesr_validate_comfy_object_info_failed', detail: String(addr) }],
+      };
+    }
+    if (status === 'missing') {
+      missing.push(nodeClass);
+    }
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      issues: [{
+        code: 'imagesr_validate_comfy_node_missing',
+        detail: `${missing.join(', ')}\n${COMFY_IMAGESR_PLUGIN_URL}`,
+      }],
+    };
+  }
+  return { ok: true, issues: [] };
 }
 
 export {

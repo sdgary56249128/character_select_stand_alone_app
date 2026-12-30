@@ -17,7 +17,7 @@ A Stand Alone App with AI prompt, Semi-auto Tag Complete and ComfyUI/Forge Neo(W
 
 | Verified | [ComfyUI](https://github.com/comfyanonymous/ComfyUI)  | [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) |
 | --- | --- | --- | 
-| Release | 0.47.2 | 2.31.0 |
+| Release | 0.47.2 | 2.34 |
 | Refiner (SDXL) | Yes | Yes |
 | Image Color Transfer (ALL) | Yes | No |
 | Regional Condition / Couple (SDXL/Anima) | Yes | Yes |
@@ -503,11 +503,8 @@ LoRA in `Common Prompt` also works if you have the same one. If you don't like L
 ### Favorite Character List
 *SAVE your settings after you add/remove favorite list*                  
 
-*Add:* Select a character in `Character1` or `OC`, press `Alt` + `D` (default)        
-*Remove:* Select a character in `Character3` or `OC`, press `Alt` + `Q` (default)       
+*Add/Remove:* Simply click the `☆` or '✨' on the left side of Character List to Add/Remove your favorite        
 *Search:* Use `@` in `ANY` character list to load your `Favorite Character List`      
-*Hotkeys:* Change add/remove shortcuts in `Settings`      
-
 
 *Merge/Overwrite/Replace*: So, when you switch settings files, you might find that the favourite lists aren't the same. An options dialogue box will pop up and ask you what you want to do next. It's a little annoying, but it will get better once you have merged all.         
 
@@ -625,7 +622,28 @@ Makesure all upscaler models located in `upscale_models` folder.
 Notes for ComfyUI:        
 Comfyui needs to download upscale models by yourself. Select `Manager`->`Model Manager` and filter with `upscale`, then download them.   
 
-Gallery Hires (ComfyUI only): the gallery `Hires Fix` button runs a one-shot i2i upscale on the current gallery image with the **current** Model panel Checkpoint / Diffusion settings (independent of the model that produced the image). This does not change toggle-on Hires during normal generate. When ADetailer is enabled with active slots, the same button becomes a split control with a gallery `ADetailer` action. Both gallery paths follow `FP16 Compute`, `Sage Attention`, and `Override VAE`.   
+## Kandinsky ImageSR
+HiRes panel `ImageSR` (ComfyUI or WebUI/Forge Neo). Paths are checked before the job is queued. Compile flags stay off.   
+
+<img src="https://github.com/mirabarukaso/character_select_stand_alone_app/blob/main/examples/hifix_imagesr.png" width=50%>
+
+Modes:      
+1. `Classic (upscaler)` — original HiFix (upscaler + denoise / steps / seed). ImageSR fields are hidden.      
+2. `Output only` — ImageSR only (scale 1–8, creativity, model path). Classic upscaler / second pass hidden.      
+3. `Upscale + HiFix pass` — ImageSR then the classic second pass.      
+
+Transformer weights are optional (GGUF). Dtype / Pass / Resize / Attention use the panel values.      
+
+*ComfyUI* needs [ComfyUI_MiraSubPack](https://github.com/mirabarukaso/ComfyUI_MiraSubPack#kandinsky-imagesr-mirasubpackimagesr) (`LoadKandinskyImageSR` / `KandinskyImageSRUpscale`). 
+
+*Forge Neo* needs [forge-kandinsky-imagesr-fp16](https://github.com/mirabarukaso/forge-kandinsky-imagesr-fp16). SAA checks `GET /sdapi/v1/extensions` for `forge-kandinsky-imagesr-fp16` (same as forge-turing-fp16).       
+- `Classic` and `Upscale + HiFix pass` use txt2img `enable_hr` (Forge always-on `Kandinsky ImageSR FP16` for the ImageSR+HiFix mode). One-click Gallery Hires uses this full pipeline too — not img2img.      
+- `Output only` and Gallery `ImageSR 2×` / `4×` use Forge img2img with the ImageSR script on the current gallery image (panel mode/scale are not changed by 2× / 4×).      
+
+Gallery `Hires Fix` main button follows the HiRes panel. Split menu: `ADetailer` (ComfyUI, AD on + active slot); `ImageSR 2×` / `ImageSR 4×` direct (ComfyUI or WebUI, needs a gallery image).       
+
+## Upscaler list
+Gallery Hires on ComfyUI uses the current gallery image and the **current** model settings.       
 
 Upscaler notes for WebUI(Forge Neo/A1111):        
 WebUI uses a name-based upscaler model list. The `static upscaler list` should work, and will update to API list after the first generate.             
